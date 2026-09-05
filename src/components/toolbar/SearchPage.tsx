@@ -73,7 +73,7 @@ function SearchPage() {
   const [loading, setLoading] = useState(false)
   const [entities, setEntities] = useState<EntityOption[]>([])
   const [loadingEntities, setLoadingEntities] = useState(false)
-  const graphRef = useRef<any>()
+  const graphRef = useRef<any>(null)
 
   // Load entities based on search type
 

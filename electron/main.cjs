@@ -1,9 +1,5 @@
 const { app, BrowserWindow, Menu } = require("electron")
-
 const path = require("path")
-const config = require("./config/default.cjs")
-const { SystemConfig } = require("./config/system.cjs")
-const { registerAllHandlers } = require("./api/index.cjs")
 const log = require('electron-log');
 log.info('App starting...');
 
@@ -34,6 +30,9 @@ function createWindow(){
 }
 
 app.whenReady().then(() => {
+    // Import these after app is ready to avoid circular dependency issues
+    const { registerAllHandlers } = require("./api/index.cjs")
+
     // Only initialize auto-updater in production
     if (app.isPackaged) {
         const { autoUpdater } = require("electron-updater")
