@@ -1,4 +1,4 @@
-import { useState, useEffect, useCallback } from 'react'
+import { useState, useEffect, useCallback, useRef } from 'react'
 import {
   Typography,
   Box,
@@ -10,8 +10,6 @@ import {
   FormControl,
   InputLabel,
   Grid,
-  Card,
-  CardContent,
   Chip,
   Autocomplete,
   CircularProgress,
@@ -21,6 +19,7 @@ import SearchIcon from '@mui/icons-material/Search'
 import AccountTreeIcon from '@mui/icons-material/AccountTree'
 import Layout from '../Layout'
 import { toast } from 'react-toastify'
+import ForceGraph2D from 'react-force-graph-2d'
 
 interface SearchNode {
   id: string
@@ -38,6 +37,20 @@ interface SearchEdge {
 interface SearchGraphResult {
   nodes: SearchNode[]
   edges: SearchEdge[]
+}
+
+interface ForceGraphNode {
+  id: string
+  name: string
+  description: string
+  type: string
+  color: string
+}
+
+interface ForceGraphLink {
+  source: string
+  target: string
+  type: string
 }
 
 interface EntityOption {
@@ -60,6 +73,7 @@ function SearchPage() {
   const [loading, setLoading] = useState(false)
   const [entities, setEntities] = useState<EntityOption[]>([])
   const [loadingEntities, setLoadingEntities] = useState(false)
+  const graphRef = useRef<any>()
 
   // Load entities based on search type
 
@@ -228,6 +242,27 @@ function SearchPage() {
     }
   }
 
+  // Transform search result to force graph format
+  const getGraphData = () => {
+    if (!searchResult) return { nodes: [], links: [] }
+
+    const nodes: ForceGraphNode[] = searchResult.nodes.map(node => ({
+      id: node.id,
+      name: node.name,
+      description: node.description,
+      type: node.type,
+      color: getNodeColor(node.type)
+    }))
+
+    const links: ForceGraphLink[] = searchResult.edges.map(edge => ({
+      source: edge.from,
+      target: edge.to,
+      type: edge.type
+    }))
+
+    return { nodes, links }
+  }
+
   return (
     <Layout>
       <Box sx={{ p: 3 }}>
@@ -326,96 +361,66 @@ function SearchPage() {
               </Box>
             </Box>
 
-            <Grid container spacing={2}>
-              <Grid size={{ xs: 12, md: 6 }}>
-                <Card>
-                  <CardContent>
-                    <Typography variant="subtitle1" gutterBottom fontWeight="bold">
-                      Nodes
-                    </Typography>
-                    <Box sx={{ maxHeight: '500px', overflowY: 'auto' }}>
-                      {searchResult.nodes.map((node) => (
-                        <Card
-                          key={node.id}
-                          sx={{
-                            mb: 1,
-                            cursor: 'pointer',
-                            '&:hover': { boxShadow: 3 },
-                            borderLeft: `4px solid ${getNodeColor(node.type)}`
-                          }}
-                          onClick={() => handleNodeClick(node.id)}
-                        >
-                          <CardContent sx={{ py: 1.5, '&:last-child': { pb: 1.5 } }}>
-                            <Box sx={{ display: 'flex', alignItems: 'center', gap: 1, mb: 0.5 }}>
-                              <Typography variant="subtitle2" fontWeight="bold">
-                                {node.name}
-                              </Typography>
-                              <Chip
-                                label={node.type}
-                                size="small"
-                                sx={{
-                                  backgroundColor: getNodeColor(node.type),
-                                  color: 'white',
-                                  fontSize: '0.7rem'
-                                }}
-                              />
-                            </Box>
-                            {node.description && (
-                              <Typography variant="body2" color="text.secondary" sx={{ fontSize: '0.85rem' }}>
-                                {node.description.length > 100
-                                  ? `${node.description.substring(0, 100)}...`
-                                  : node.description}
-                              </Typography>
-                            )}
-                          </CardContent>
-                        </Card>
-                      ))}
-                    </Box>
-                  </CardContent>
-                </Card>
-              </Grid>
+            <Box sx={{
+              width: '100%',
+              height: '600px',
+              border: '1px solid #e0e0e0',
+              borderRadius: 1,
+              overflow: 'hidden'
+            }}>
+              <ForceGraph2D
+                ref={graphRef}
+                graphData={getGraphData()}
+                nodeLabel={(node: any) => `${node.name}\n${node.type}\n${node.description || ''}`}
+                nodeColor={(node: any) => node.color}
+                nodeRelSize={6}
+                linkDirectionalArrowLength={6}
+                linkDirectionalArrowRelPos={1}
+                linkLabel={(link: any) => link.type}
+                linkColor={() => '#999999'}
+                linkWidth={2}
+                onNodeClick={(node: any) => handleNodeClick(node.id)}
+                enableNodeDrag={true}
+                enableZoomInteraction={true}
+                enablePanInteraction={true}
+                cooldownTicks={100}
+                onEngineStop={() => graphRef.current?.zoomToFit(400)}
+                nodeCanvasObject={(node: any, ctx: CanvasRenderingContext2D, globalScale: number) => {
+                  const label = node.name
+                  const fontSize = 12 / globalScale
+                  ctx.font = `${fontSize}px Sans-Serif`
+                  const textWidth = ctx.measureText(label).width
+                  const bckgDimensions = [textWidth, fontSize].map(n => n + fontSize * 0.4)
 
-              <Grid size={{ xs: 12, md: 6 }}>
-                <Card>
-                  <CardContent>
-                    <Typography variant="subtitle1" gutterBottom fontWeight="bold">
-                      Relationships
-                    </Typography>
-                    <Box sx={{ maxHeight: '500px', overflowY: 'auto' }}>
-                      {searchResult.edges.map((edge, index) => {
-                        const fromNode = searchResult.nodes.find(n => n.id === edge.from)
-                        const toNode = searchResult.nodes.find(n => n.id === edge.to)
-                        return (
-                          <Card key={index} sx={{ mb: 1 }}>
-                            <CardContent sx={{ py: 1.5, '&:last-child': { pb: 1.5 } }}>
-                              <Box sx={{ display: 'flex', alignItems: 'center', gap: 1 }}>
-                                <Chip
-                                  label={fromNode?.name || edge.from}
-                                  size="small"
-                                  sx={{ backgroundColor: getNodeColor(fromNode?.type || ''), color: 'white' }}
-                                />
-                                <Typography variant="body2" color="text.secondary">
-                                  →
-                                </Typography>
-                                <Chip label={edge.type} size="small" color="primary" variant="outlined" />
-                                <Typography variant="body2" color="text.secondary">
-                                  →
-                                </Typography>
-                                <Chip
-                                  label={toNode?.name || edge.to}
-                                  size="small"
-                                  sx={{ backgroundColor: getNodeColor(toNode?.type || ''), color: 'white' }}
-                                />
-                              </Box>
-                            </CardContent>
-                          </Card>
-                        )
-                      })}
-                    </Box>
-                  </CardContent>
-                </Card>
-              </Grid>
-            </Grid>
+                  // Draw node circle
+                  ctx.fillStyle = node.color
+                  ctx.beginPath()
+                  ctx.arc(node.x, node.y, 5, 0, 2 * Math.PI, false)
+                  ctx.fill()
+
+                  // Draw label background
+                  ctx.fillStyle = 'rgba(255, 255, 255, 0.8)'
+                  ctx.fillRect(
+                    node.x - bckgDimensions[0] / 2,
+                    node.y + 8,
+                    bckgDimensions[0],
+                    bckgDimensions[1]
+                  )
+
+                  // Draw label text
+                  ctx.textAlign = 'center'
+                  ctx.textBaseline = 'middle'
+                  ctx.fillStyle = '#000000'
+                  ctx.fillText(label, node.x, node.y + 8 + bckgDimensions[1] / 2)
+                }}
+              />
+            </Box>
+
+            <Box sx={{ mt: 2 }}>
+              <Alert severity="info">
+                Click on any node to explore its one-hop neighbors. Drag nodes to rearrange. Use mouse wheel to zoom.
+              </Alert>
+            </Box>
           </Paper>
         )}
       </Box>
