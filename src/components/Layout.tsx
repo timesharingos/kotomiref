@@ -8,6 +8,8 @@ import ArticleIcon from '@mui/icons-material/Article'
 import CategoryIcon from '@mui/icons-material/Category'
 import PeopleIcon from '@mui/icons-material/People'
 import TuneIcon from '@mui/icons-material/Tune'
+import BarChartIcon from '@mui/icons-material/BarChart'
+import ImportExportIcon from '@mui/icons-material/ImportExport'
 import { useNavigate, useLocation } from 'react-router'
 
 interface LayoutProps {
@@ -27,7 +29,9 @@ function Layout({ children }: LayoutProps) {
     '/article': 2,
     '/entity': 3,
     '/signature': 4,
-    '/settings': 5,
+    '/citations': 5,
+    '/import-export': 6,
+    '/settings': 7,
   }), [])
 
   // Derive current tab from location instead of storing in state
@@ -49,7 +53,7 @@ function Layout({ children }: LayoutProps) {
   }, [])
 
   const handleTabChange = (_event: React.SyntheticEvent, newValue: number) => {
-    const routes = ['/index', '/search', '/article', '/entity', '/signature', '/settings']
+    const routes = ['/index', '/search', '/article', '/entity', '/signature', '/citations', '/import-export', '/settings']
     navigate(routes[newValue])
   }
 
@@ -87,6 +91,8 @@ function Layout({ children }: LayoutProps) {
             <Tab icon={<ArticleIcon />} label="Article" iconPosition="start" />
             <Tab icon={<CategoryIcon />} label="Entity" iconPosition="start" />
             <Tab icon={<PeopleIcon />} label="Author" iconPosition="start" />
+            <Tab icon={<BarChartIcon />} label="Citations" iconPosition="start" />
+            <Tab icon={<ImportExportIcon />} label="Import/Export" iconPosition="start" />
             <Tab icon={<TuneIcon />} label="Settings" iconPosition="start" />
           </Tabs>
 
@@ -139,4 +145,3 @@ function Layout({ children }: LayoutProps) {
 }
 
 export default Layout
-

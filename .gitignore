@@ -26,3 +26,5 @@ dist-ssr
 *.db
 .augment
 legacy
+
+docs

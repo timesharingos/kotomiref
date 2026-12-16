@@ -1,7 +1,7 @@
 {
   "name": "kotomiref",
   "private": true,
-  "version": "0.1.0-rc1",
+  "version": "0.2.0-rc1",
   "type": "module",
   "scripts": {
     "vite": "vite",
@@ -11,7 +11,9 @@
     "dev": "concurrently --kill-others \"wait-on http://localhost:5173 && cross-env NODE_ENV=dev electron .\" \"vite\" ",
     "prod": "npm run build && cross-env NODE_ENV=prod electron .",
     "build-all": "npm run build && electron-builder --win",
-    "test": "jest"
+    "test": "cross-env NODE_OPTIONS=--experimental-vm-modules jest --runInBand",
+    "test:e2e": "npm run build && node e2e/stateversion.electron.cjs",
+    "test:all": "npm test && npm run test:e2e"
   },
   "dependencies": {
     "@emotion/react": "^11.14.0",
@@ -24,10 +26,12 @@
     "electron-log": "^5.4.3",
     "electron-updater": "^6.7.3",
     "js-sha256": "^0.11.1",
+    "js-yaml": "^4.1.1",
     "mammoth": "^1.11.0",
     "pdfjs-dist": "^5.4.530",
     "react": "^19.2.0",
     "react-dom": "^19.2.0",
+    "react-force-graph-2d": "^1.29.1",
     "react-markdown": "^10.1.0",
     "react-router": "^7.10.1",
     "react-toastify": "^11.0.5",
@@ -51,6 +55,7 @@
     "eslint-plugin-react-refresh": "^0.4.24",
     "globals": "^16.5.0",
     "jest": "^30.2.0",
+    "playwright-core": "^1.66.0",
     "typescript": "~5.9.3",
     "typescript-eslint": "^8.46.4",
     "vite": "^7.2.4",
@@ -59,6 +64,8 @@
   "main": "electron/main.cjs",
   "homepage": ".",
   "build": {
+    "appId": "com.electron.kotomiref",
+    "artifactName": "x86-win-${productName}.Setup.${version}.${ext}",
     "publish": [
       {
         "provider": "github",
@@ -84,6 +91,9 @@
       "README.md",
       "!**/*.test.cjs",
       "!**/*.d.ts"
+    ],
+    "asarUnpack": [
+      "node_modules/pdfjs-dist/**/*"
     ]
   }
 }

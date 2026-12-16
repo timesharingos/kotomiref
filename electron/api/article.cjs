@@ -3,6 +3,477 @@ const { invokeDb } = require("../config/default.cjs")
 const kg_interface = require("../kg/interface.cjs")
 const articleType = require("../kg/reftype/article.cjs")
 const signatureType = require("../kg/reftype/signature.cjs")
+const { signatureKey, newProfileId } = require("../kg/identity.cjs")
+
+function queryAttributeByType(db, node, attributeTypeId) {
+    for (const attributeId of node.attributes) {
+        const attribute = db.attrops.queryAttrById(attributeId)
+        if (attribute && attribute.type === attributeTypeId) return attribute
+    }
+    return null
+}
+
+function getRelationAttributeValue(db, relation, attributeTypeId) {
+    for (const attributeId of relation.attributes) {
+        const attribute = db.attrops.queryAttrById(attributeId)
+        if (attribute && attribute.type === attributeTypeId) return attribute.value
+    }
+    return null
+}
+
+function deleteRelationWithAttributes(db, relation) {
+    for (const attributeId of relation.attributes) {
+        db.attrops.deleteAttr(attributeId)
+    }
+    db.relops.deleteRel(relation.id)
+}
+
+function getPrimaryReferenceValue(primaryReferenceAttribute) {
+    if (!primaryReferenceAttribute) return null
+    const value = Number(primaryReferenceAttribute.value)
+    return Number.isFinite(value) && value >= 0 ? value : null
+}
+
+function ensureSignature(db, signature, referenceNodeId, fallbackOrder) {
+    const order = signature.order ?? signature.sigNo ?? fallbackOrder
+    const authorId = signature.authorId || null
+    const affiliationId = signature.affiliationId || null
+    let name = typeof signature.name === "string" ? signature.name.trim() : ""
+
+    if (authorId && !name) {
+        const authorNode = db.nodeops.queryNodeById(authorId)
+        name = authorNode ? authorNode.name : ""
+    }
+
+    // Incomplete identities keep the old per-reference node. The UI requires
+    // author and affiliation, so this path is only for legacy/import data.
+    if (!authorId || !name) {
+        const nodeName = `${referenceNodeId}_sig_${order}`
+        const nameAttribute = new kg_interface.AttributeInstance(
+            signatureType.AttributeSigName.instance.id,
+            name || nodeName,
+        )
+        db.attrops.mergeAttr(nameAttribute.toDb())
+        const signatureNode = new kg_interface.Node(
+            signatureType.Signature.instance.id,
+            [nameAttribute.id],
+            nodeName,
+        )
+        db.nodeops.mergeNode(signatureNode.toDb())
+        if (authorId) {
+            const authorRel = new kg_interface.Rel(
+                signatureType.SignatureAuthor.instance.id,
+                `${signatureNode.id}_author_${authorId}`,
+                [],
+                signatureNode.id,
+                authorId,
+            )
+            db.relops.mergeRel(authorRel.toDb())
+        }
+        if (affiliationId) {
+            const affiliationRel = new kg_interface.Rel(
+                signatureType.SignatureAffiliation.instance.id,
+                `${signatureNode.id}_affiliation_${affiliationId}`,
+                [],
+                signatureNode.id,
+                affiliationId,
+            )
+            db.relops.mergeRel(affiliationRel.toDb())
+        }
+        return { id: signatureNode.id, order }
+    }
+
+    const key = signatureKey({ authorId, name, affiliationId })
+    let signatureNode = db.nodeops.queryNodeByName(signatureType.Signature.instance.id, key)
+    if (!signatureNode) {
+        const nameAttribute = new kg_interface.AttributeInstance(
+            signatureType.AttributeSigName.instance.id,
+            name,
+        )
+        db.attrops.mergeAttr(nameAttribute.toDb())
+        signatureNode = new kg_interface.Node(
+            signatureType.Signature.instance.id,
+            [nameAttribute.id],
+            key,
+        )
+        db.nodeops.mergeNode(signatureNode.toDb())
+    } else if (!queryAttributeByType(db, signatureNode, signatureType.AttributeSigName.instance.id)) {
+        const nameAttribute = new kg_interface.AttributeInstance(
+            signatureType.AttributeSigName.instance.id,
+            name,
+        )
+        db.attrops.mergeAttr(nameAttribute.toDb())
+        signatureNode.attributes.push(nameAttribute.id)
+        db.nodeops.mergeNode(signatureNode.toDb())
+    }
+
+    const authorRel = new kg_interface.Rel(
+        signatureType.SignatureAuthor.instance.id,
+        `${signatureNode.id}_author_${authorId}`,
+        [],
+        signatureNode.id,
+        authorId,
+    )
+    db.relops.mergeRel(authorRel.toDb())
+
+    if (affiliationId) {
+        const affiliationRel = new kg_interface.Rel(
+            signatureType.SignatureAffiliation.instance.id,
+            `${signatureNode.id}_affiliation_${affiliationId}`,
+            [],
+            signatureNode.id,
+            affiliationId,
+        )
+        db.relops.mergeRel(affiliationRel.toDb())
+    }
+
+    return { id: signatureNode.id, order }
+}
+
+function deleteSignatureIfUnused(db, signatureId) {
+    const remaining = db.relops.queryRelsByToId(articleType.RefSignature.instance.id, signatureId)
+    if (remaining.length > 0) return
+
+    const signatureNode = db.nodeops.queryNodeById(signatureId)
+    if (signatureNode) {
+        for (const attributeId of signatureNode.attributes) {
+            db.attrops.deleteAttr(attributeId)
+        }
+        db.nodeops.deleteNode(signatureId)
+    }
+    db.relops.deleteRelsByFromId(signatureType.SignatureAuthor.instance.id, signatureId)
+    db.relops.deleteRelsByFromId(signatureType.SignatureAffiliation.instance.id, signatureId)
+}
+
+function getReferencePayload(db, refNode) {
+    const refAttrs = refNode.attributes.map(attrId => db.attrops.queryAttrById(attrId))
+    const sigRels = db.relops.queryRelsByFromId(articleType.RefSignature.instance.id, refNode.id)
+    const signatures = sigRels.map((sigRel, index) => {
+        const sigNode = db.nodeops.queryNodeById(sigRel.to)
+        if (!sigNode) return null
+
+        const authorRels = db.relops.queryRelsByFromId(
+            signatureType.SignatureAuthor.instance.id,
+            sigNode.id,
+        )
+        const affiliationRels = db.relops.queryRelsByFromId(
+            signatureType.SignatureAffiliation.instance.id,
+            sigNode.id,
+        )
+        const nameAttribute = queryAttributeByType(
+            db,
+            sigNode,
+            signatureType.AttributeSigName.instance.id,
+        )
+
+        return {
+            id: sigNode.id,
+            name: nameAttribute?.value || "",
+            authorId: authorRels.length > 0 ? authorRels[0].to : "",
+            affiliationId: affiliationRels.length > 0 ? affiliationRels[0].to : "",
+            order: index,
+        }
+    }).filter(sig => sig !== null)
+
+    return {
+        id: refNode.id,
+        profileId: refAttrs[11]?.value || "",
+        refNo: refAttrs[0]?.value || 0,
+        refIndex: refAttrs[1]?.value || "",
+        refTitle: refAttrs[2]?.value || "",
+        refPublication: refAttrs[3]?.value || "",
+        refYear: (refAttrs[4]?.value !== undefined && refAttrs[4]?.value >= 0) ? refAttrs[4]?.value : null,
+        refVolume: (refAttrs[5]?.value !== undefined && refAttrs[5]?.value >= 0) ? refAttrs[5]?.value : null,
+        refIssue: (refAttrs[6]?.value !== undefined && refAttrs[6]?.value >= 0) ? refAttrs[6]?.value : null,
+        refStartPage: (refAttrs[7]?.value !== undefined && refAttrs[7]?.value >= 0) ? refAttrs[7]?.value : null,
+        refEndPage: (refAttrs[8]?.value !== undefined && refAttrs[8]?.value >= 0) ? refAttrs[8]?.value : null,
+        refDoi: refAttrs[9]?.value || "",
+        refAbs: refAttrs[10]?.value || "",
+        signatures: signatures,
+    }
+}
+
+function getProfileCitations(db, profileId) {
+    const relations = db.relops.queryRelsByFromId(
+        articleType.ProfileCitation.instance.id,
+        profileId,
+    )
+    return relations.map(relation => {
+        const citedProfile = db.nodeops.queryNodeById(relation.to)
+        return citedProfile ? getReferencePayload(db, citedProfile) : null
+    }).filter(Boolean)
+}
+
+function getArticleSelfProfiles(db, articleId) {
+    const relations = db.relops.queryRelsByFromId(
+        articleType.ArticleRefEntry.instance.id,
+        articleId,
+    )
+    return relations.filter(relation => {
+        const role = getRelationAttributeValue(
+            db,
+            relation,
+            articleType.AttributeRefEntryRole.instance.id,
+        )
+        return role === null || role === "self"
+    }).map(relation => {
+        const profile = db.nodeops.queryNodeById(relation.to)
+        return profile ? { relation, profile } : null
+    }).filter(Boolean)
+}
+
+function getArticleProfilePayloads(db, articleId) {
+    return getArticleSelfProfiles(db, articleId).map(({ profile }) => ({
+        ...getReferencePayload(db, profile),
+        citations: getProfileCitations(db, profile.id),
+    }))
+}
+
+function findReferenceByProfileId(db, profileId) {
+    if (!profileId) return null
+    const nodes = db.nodeops.queryNodesByType(articleType.Reference.instance.id)
+    for (const node of nodes) {
+        const attribute = queryAttributeByType(
+            db,
+            node,
+            articleType.AttributeRefProfileId.instance.id,
+        )
+        if (attribute && String(attribute.value) === profileId) return node
+    }
+    return null
+}
+
+function buildReferenceAttributeInstances(reference, profileId) {
+    return [
+        new kg_interface.AttributeInstance(
+            articleType.AttributeRefNo.instance.id,
+            reference.refNo !== null && reference.refNo !== undefined ? reference.refNo : 0,
+        ),
+        new kg_interface.AttributeInstance(
+            articleType.AttributeRefIndex.instance.id,
+            reference.refIndex || "",
+        ),
+        new kg_interface.AttributeInstance(
+            articleType.AttributeRefTitle.instance.id,
+            reference.refTitle || "",
+        ),
+        new kg_interface.AttributeInstance(
+            articleType.AttributeRefPublication.instance.id,
+            reference.refPublication || "",
+        ),
+        new kg_interface.AttributeInstance(
+            articleType.AttributeRefYear.instance.id,
+            reference.refYear !== null && reference.refYear !== undefined ? reference.refYear : -1,
+        ),
+        new kg_interface.AttributeInstance(
+            articleType.AttributeRefVolume.instance.id,
+            reference.refVolume !== null && reference.refVolume !== undefined ? reference.refVolume : -1,
+        ),
+        new kg_interface.AttributeInstance(
+            articleType.AttributeRefIssue.instance.id,
+            reference.refIssue !== null && reference.refIssue !== undefined ? reference.refIssue : -1,
+        ),
+        new kg_interface.AttributeInstance(
+            articleType.AttributeRefStartPage.instance.id,
+            reference.refStartPage !== null && reference.refStartPage !== undefined ? reference.refStartPage : -1,
+        ),
+        new kg_interface.AttributeInstance(
+            articleType.AttributeRefEndPage.instance.id,
+            reference.refEndPage !== null && reference.refEndPage !== undefined ? reference.refEndPage : -1,
+        ),
+        new kg_interface.AttributeInstance(
+            articleType.AttributeRefDoi.instance.id,
+            reference.refDoi || "",
+        ),
+        new kg_interface.AttributeInstance(
+            articleType.AttributeRefAbstract.instance.id,
+            reference.refAbs || "",
+        ),
+        new kg_interface.AttributeInstance(
+            articleType.AttributeRefProfileId.instance.id,
+            profileId,
+        ),
+    ]
+}
+
+function writeReferenceSignatures(db, referenceNodeId, signatures) {
+    const existingRelations = db.relops.queryRelsByFromId(
+        articleType.RefSignature.instance.id,
+        referenceNodeId,
+    )
+    for (const relation of existingRelations) {
+        db.relops.deleteRel(relation.id)
+        deleteSignatureIfUnused(db, relation.to)
+    }
+
+    ;(signatures || []).forEach((signature, index) => {
+        const signatureNode = ensureSignature(db, signature, referenceNodeId, index)
+        const relation = new kg_interface.Rel(
+            articleType.RefSignature.instance.id,
+            `${referenceNodeId}_signature_${signatureNode.id}`,
+            [],
+            referenceNodeId,
+            signatureNode.id,
+        )
+        db.relops.mergeRel(relation.toDb())
+    })
+}
+
+function createReferenceProfile(db, reference, profileId = reference.profileId || newProfileId()) {
+    const attributes = buildReferenceAttributeInstances(reference, profileId)
+    for (const attribute of attributes) db.attrops.mergeAttr(attribute.toDb())
+
+    const node = new kg_interface.Node(
+        articleType.Reference.instance.id,
+        attributes.map(attribute => attribute.id),
+        `profile_${profileId}`,
+    )
+    db.nodeops.mergeNode(node.toDb())
+    writeReferenceSignatures(db, node.id, reference.signatures)
+    return { id: node.id, profileId }
+}
+
+function updateReferenceProfile(db, nodeId, reference) {
+    const existing = db.nodeops.queryNodeById(nodeId)
+    if (!existing || existing.type !== articleType.Reference.instance.id) {
+        return createReferenceProfile(db, reference)
+    }
+
+    const existingProfileAttribute = queryAttributeByType(
+        db,
+        existing,
+        articleType.AttributeRefProfileId.instance.id,
+    )
+    const profileId = existingProfileAttribute
+        ? String(existingProfileAttribute.value)
+        : (reference.profileId || newProfileId())
+
+    for (const attributeId of existing.attributes) {
+        db.attrops.deleteAttr(attributeId)
+    }
+    const attributes = buildReferenceAttributeInstances(reference, profileId)
+    for (const attribute of attributes) db.attrops.mergeAttr(attribute.toDb())
+
+    const nodeData = new kg_interface.Node(
+        articleType.Reference.instance.id,
+        attributes.map(attribute => attribute.id),
+        `profile_${profileId}`,
+    ).toDb()
+    nodeData.id = nodeId
+    db.nodeops.mergeNode(nodeData)
+    writeReferenceSignatures(db, nodeId, reference.signatures)
+    return { id: nodeId, profileId }
+}
+
+function resolveSelfProfile(db, reference) {
+    if (reference.id) {
+        const node = db.nodeops.queryNodeById(reference.id)
+        if (node && node.type === articleType.Reference.instance.id) {
+            return updateReferenceProfile(db, node.id, reference)
+        }
+    }
+    if (reference.profileId) {
+        const node = findReferenceByProfileId(db, reference.profileId)
+        if (node) return updateReferenceProfile(db, node.id, reference)
+    }
+    return createReferenceProfile(db, reference)
+}
+
+function resolveCitationProfile(db, citation) {
+    if (citation && citation.id) {
+        const node = db.nodeops.queryNodeById(citation.id)
+        if (node && node.type === articleType.Reference.instance.id) return node.id
+    }
+    if (citation && citation.profileId) {
+        const node = findReferenceByProfileId(db, citation.profileId)
+        if (node) return node.id
+    }
+    const created = createReferenceProfile(
+        db,
+        citation || {},
+        citation?.profileId || newProfileId(),
+    )
+    return created.id
+}
+
+function deleteProfileIfOrphan(db, profileId, visited = new Set()) {
+    if (!profileId || visited.has(profileId)) return
+    visited.add(profileId)
+
+    const profile = db.nodeops.queryNodeById(profileId)
+    if (!profile || profile.type !== articleType.Reference.instance.id) return
+    if (db.relops.queryRelsByToId(articleType.ArticleRefEntry.instance.id, profileId).length > 0) return
+    if (db.relops.queryRelsByToId(articleType.ProfileCitation.instance.id, profileId).length > 0) return
+
+    const outgoing = db.relops.queryRelsByFromId(
+        articleType.ProfileCitation.instance.id,
+        profileId,
+    )
+    const citedProfileIds = outgoing.map(relation => relation.to)
+    for (const relation of outgoing) db.relops.deleteRel(relation.id)
+
+    const signatureRelations = db.relops.queryRelsByFromId(
+        articleType.RefSignature.instance.id,
+        profileId,
+    )
+    for (const relation of signatureRelations) {
+        db.relops.deleteRel(relation.id)
+        deleteSignatureIfUnused(db, relation.to)
+    }
+
+    for (const attributeId of profile.attributes) db.attrops.deleteAttr(attributeId)
+    db.nodeops.deleteNode(profileId)
+    for (const citedProfileId of citedProfileIds) {
+        deleteProfileIfOrphan(db, citedProfileId, visited)
+    }
+}
+
+function syncProfileCitations(db, citingProfileId, citations) {
+    const relationTypeId = articleType.ProfileCitation.instance.id
+    const oldRelations = db.relops.queryRelsByFromId(relationTypeId, citingProfileId)
+    const oldTargetIds = new Set(oldRelations.map(relation => relation.to))
+    for (const relation of oldRelations) db.relops.deleteRel(relation.id)
+
+    const newTargetIds = new Set()
+    for (const citation of citations || []) {
+        const citedProfileId = resolveCitationProfile(db, citation)
+        newTargetIds.add(citedProfileId)
+        const relation = new kg_interface.Rel(
+            relationTypeId,
+            `${citingProfileId}_cites_${citedProfileId}`,
+            [],
+            citingProfileId,
+            citedProfileId,
+        )
+        db.relops.mergeRel(relation.toDb())
+    }
+
+    for (const oldTargetId of oldTargetIds) {
+        if (!newTargetIds.has(oldTargetId)) deleteProfileIfOrphan(db, oldTargetId)
+    }
+}
+
+function ensureArticleProfileRelation(db, articleId, profileId, role = "self") {
+    const relationTypeId = articleType.ArticleRefEntry.instance.id
+    const relationName = `${articleId}_refEntry_${profileId}`
+    const existing = db.relops.queryRelByName(relationTypeId, relationName)
+    if (existing) return existing.id
+
+    const roleAttribute = new kg_interface.AttributeInstance(
+        articleType.AttributeRefEntryRole.instance.id,
+        role,
+    )
+    db.attrops.mergeAttr(roleAttribute.toDb())
+    const relation = new kg_interface.Rel(
+        relationTypeId,
+        relationName,
+        [roleAttribute.id],
+        articleId,
+        profileId,
+    )
+    db.relops.mergeRel(relation.toDb())
+    return relation.id
+}
 
 /**
  * Register article management IPC handlers
@@ -21,54 +492,8 @@ function registerArticleHandlers() {
                     const primaryRefAttr = node.attributes[1] ? db.attrops.queryAttrById(node.attributes[1]) : null
                     const pathAttr = node.attributes[2] ? db.attrops.queryAttrById(node.attributes[2]) : null
 
-                    // Get references
-                    const refEntryType = articleType.ArticleRefEntry.instance
-                    const refRels = db.relops.queryRelsByFromId(refEntryType.id, node.id)
-                    const references = refRels.map(rel => {
-                        const refNode = db.nodeops.queryNodeById(rel.to)
-                        if (!refNode) return null
-                        
-                        // Get reference attributes
-                        const refAttrs = refNode.attributes.map(attrId => db.attrops.queryAttrById(attrId))
-                        
-                        // Get signatures for this reference
-                        const sigType = articleType.RefSignature.instance
-                        const sigRels = db.relops.queryRelsByFromId(sigType.id, refNode.id)
-                        const signatures = sigRels.map((sigRel, index) => {
-                            const sigNode = db.nodeops.queryNodeById(sigRel.to)
-                            if (!sigNode) return null
-
-                            // Get author and affiliation from relations
-                            const sigAuthorRelType = signatureType.SignatureAuthor.instance
-                            const sigAffiliationRelType = signatureType.SignatureAffiliation.instance
-
-                            const authorRels = db.relops.queryRelsByFromId(sigAuthorRelType.id, sigNode.id)
-                            const affiliationRels = db.relops.queryRelsByFromId(sigAffiliationRelType.id, sigNode.id)
-
-                            return {
-                                id: sigNode.id,
-                                authorId: authorRels.length > 0 ? authorRels[0].to : '',
-                                affiliationId: affiliationRels.length > 0 ? affiliationRels[0].to : '',
-                                order: index
-                            }
-                        }).filter(sig => sig !== null)
-
-                        return {
-                            id: refNode.id,
-                            refNo: refAttrs[0]?.value || 0,
-                            refIndex: refAttrs[1]?.value || '',
-                            refTitle: refAttrs[2]?.value || '',
-                            refPublication: refAttrs[3]?.value || '',
-                            refYear: (refAttrs[4]?.value !== undefined && refAttrs[4]?.value >= 0) ? refAttrs[4]?.value : null,
-                            refVolume: (refAttrs[5]?.value !== undefined && refAttrs[5]?.value >= 0) ? refAttrs[5]?.value : null,
-                            refIssue: (refAttrs[6]?.value !== undefined && refAttrs[6]?.value >= 0) ? refAttrs[6]?.value : null,
-                            refStartPage: (refAttrs[7]?.value !== undefined && refAttrs[7]?.value >= 0) ? refAttrs[7]?.value : null,
-                            refEndPage: (refAttrs[8]?.value !== undefined && refAttrs[8]?.value >= 0) ? refAttrs[8]?.value : null,
-                            refDoi: refAttrs[9]?.value || '',
-                            refAbs: refAttrs[10]?.value || '',
-                            signatures: signatures
-                        }
-                    }).filter(ref => ref !== null)
+                    // Self profiles with their own citation lists
+                    const references = getArticleProfilePayloads(db, node.id)
 
                     // Get entity tags
                     const tagType = articleType.ArticleTag.instance
@@ -83,7 +508,7 @@ function registerArticleHandlers() {
                     return {
                         id: node.id,
                         artTitle: titleAttr?.value || '',
-                        artPrimaryRefEntry: primaryRefAttr?.value || null,
+                        artPrimaryRefEntry: getPrimaryReferenceValue(primaryRefAttr),
                         artPath: pathAttr?.value || '',
                         references: references,
                         entityTags: entityTags,
@@ -109,52 +534,8 @@ function registerArticleHandlers() {
                 const primaryRefAttr = node.attributes[1] ? db.attrops.queryAttrById(node.attributes[1]) : null
                 const pathAttr = node.attributes[2] ? db.attrops.queryAttrById(node.attributes[2]) : null
 
-                // Get references (same as getAll)
-                const refEntryType = articleType.ArticleRefEntry.instance
-                const refRels = db.relops.queryRelsByFromId(refEntryType.id, node.id)
-                const references = refRels.map(rel => {
-                    const refNode = db.nodeops.queryNodeById(rel.to)
-                    if (!refNode) return null
-                    
-                    const refAttrs = refNode.attributes.map(attrId => db.attrops.queryAttrById(attrId))
-                    
-                    const sigType = articleType.RefSignature.instance
-                    const sigRels = db.relops.queryRelsByFromId(sigType.id, refNode.id)
-                    const signatures = sigRels.map((sigRel, index) => {
-                        const sigNode = db.nodeops.queryNodeById(sigRel.to)
-                        if (!sigNode) return null
-
-                        // Get author and affiliation from relations
-                        const sigAuthorRelType = signatureType.SignatureAuthor.instance
-                        const sigAffiliationRelType = signatureType.SignatureAffiliation.instance
-
-                        const authorRels = db.relops.queryRelsByFromId(sigAuthorRelType.id, sigNode.id)
-                        const affiliationRels = db.relops.queryRelsByFromId(sigAffiliationRelType.id, sigNode.id)
-
-                        return {
-                            id: sigNode.id,
-                            authorId: authorRels.length > 0 ? authorRels[0].to : '',
-                            affiliationId: affiliationRels.length > 0 ? affiliationRels[0].to : '',
-                            order: index
-                        }
-                    }).filter(sig => sig !== null)
-
-                    return {
-                        id: refNode.id,
-                        refNo: refAttrs[0]?.value || 0,
-                        refIndex: refAttrs[1]?.value || '',
-                        refTitle: refAttrs[2]?.value || '',
-                        refPublication: refAttrs[3]?.value || '',
-                        refYear: refAttrs[4]?.value || null,
-                        refVolume: refAttrs[5]?.value || null,
-                        refIssue: refAttrs[6]?.value || null,
-                        refStartPage: refAttrs[7]?.value || null,
-                        refEndPage: refAttrs[8]?.value || null,
-                        refDoi: refAttrs[9]?.value || '',
-                        refAbs: refAttrs[10]?.value || '',
-                        signatures: signatures
-                    }
-                }).filter(ref => ref !== null)
+                // Self profiles with their own citation lists
+                const references = getArticleProfilePayloads(db, node.id)
 
                 // Get entity tags
                 const tagType = articleType.ArticleTag.instance
@@ -169,7 +550,7 @@ function registerArticleHandlers() {
                 return {
                     id: node.id,
                     artTitle: titleAttr?.value || '',
-                    artPrimaryRefEntry: primaryRefAttr?.value || null,
+                    artPrimaryRefEntry: getPrimaryReferenceValue(primaryRefAttr),
                     artPath: pathAttr?.value || '',
                     references: references,
                     entityTags: entityTags,
@@ -220,149 +601,16 @@ function registerArticleHandlers() {
 
                     // Create references
                     if (references && references.length > 0) {
-                        const referenceType = articleType.Reference.instance
-                        const refEntryType = articleType.ArticleRefEntry.instance
-                        const sigType = articleType.RefSignature.instance
-                        const signatureTypeInstance = signatureType.Signature.instance
-                        const sigAuthorRelType = signatureType.SignatureAuthor.instance
-                        const sigAffiliationRelType = signatureType.SignatureAffiliation.instance
-
+                        const createdProfiles = []
                         for (const ref of references) {
-                            // Create reference attributes
-                            const refNoAttr = new kg_interface.AttributeInstance(
-                                articleType.AttributeRefNo.instance.id,
-                                ref.refNo !== null && ref.refNo !== undefined ? ref.refNo : 0
-                            )
-                            const refIndexAttr = new kg_interface.AttributeInstance(
-                                articleType.AttributeRefIndex.instance.id,
-                                ref.refIndex || ""
-                            )
-                            const refTitleAttr = new kg_interface.AttributeInstance(
-                                articleType.AttributeRefTitle.instance.id,
-                                ref.refTitle || ""
-                            )
-                            const refPublicationAttr = new kg_interface.AttributeInstance(
-                                articleType.AttributeRefPublication.instance.id,
-                                ref.refPublication || ""
-                            )
-                            const refYearAttr = new kg_interface.AttributeInstance(
-                                articleType.AttributeRefYear.instance.id,
-                                ref.refYear !== null && ref.refYear !== undefined ? ref.refYear : -1
-                            )
-                            const refVolumeAttr = new kg_interface.AttributeInstance(
-                                articleType.AttributeRefVolume.instance.id,
-                                ref.refVolume !== null && ref.refVolume !== undefined ? ref.refVolume : -1
-                            )
-                            const refIssueAttr = new kg_interface.AttributeInstance(
-                                articleType.AttributeRefIssue.instance.id,
-                                ref.refIssue !== null && ref.refIssue !== undefined ? ref.refIssue : -1
-                            )
-                            const refStartPageAttr = new kg_interface.AttributeInstance(
-                                articleType.AttributeRefStartPage.instance.id,
-                                ref.refStartPage !== null && ref.refStartPage !== undefined ? ref.refStartPage : -1
-                            )
-                            const refEndPageAttr = new kg_interface.AttributeInstance(
-                                articleType.AttributeRefEndPage.instance.id,
-                                ref.refEndPage !== null && ref.refEndPage !== undefined ? ref.refEndPage : -1
-                            )
-                            const refDoiAttr = new kg_interface.AttributeInstance(
-                                articleType.AttributeRefDoi.instance.id,
-                                ref.refDoi || ""
-                            )
-                            const refAbsAttr = new kg_interface.AttributeInstance(
-                                articleType.AttributeRefAbstract.instance.id,
-                                ref.refAbs || ""
-                            )
+                            const profile = resolveSelfProfile(db, ref)
+                            ensureArticleProfileRelation(db, articleNode.id, profile.id, "self")
+                            createdProfiles.push({ reference: ref, profileId: profile.id })
+                        }
 
-                            // Store reference attributes
-                            db.attrops.mergeAttr(refNoAttr.toDb())
-                            db.attrops.mergeAttr(refIndexAttr.toDb())
-                            db.attrops.mergeAttr(refTitleAttr.toDb())
-                            db.attrops.mergeAttr(refPublicationAttr.toDb())
-                            db.attrops.mergeAttr(refYearAttr.toDb())
-                            db.attrops.mergeAttr(refVolumeAttr.toDb())
-                            db.attrops.mergeAttr(refIssueAttr.toDb())
-                            db.attrops.mergeAttr(refStartPageAttr.toDb())
-                            db.attrops.mergeAttr(refEndPageAttr.toDb())
-                            db.attrops.mergeAttr(refDoiAttr.toDb())
-                            db.attrops.mergeAttr(refAbsAttr.toDb())
-
-                            // Create reference node
-                            const refNode = new kg_interface.Node(
-                                referenceType.id,
-                                [
-                                    refNoAttr.id, refIndexAttr.id, refTitleAttr.id,
-                                    refPublicationAttr.id, refYearAttr.id, refVolumeAttr.id, refIssueAttr.id,
-                                    refStartPageAttr.id, refEndPageAttr.id, refDoiAttr.id, refAbsAttr.id
-                                ],
-                                `${artTitle}_ref_${ref.refNo}`
-                            )
-                            db.nodeops.mergeNode(refNode.toDb())
-
-                            // Create article-reference relation
-                            const articleRefRel = new kg_interface.Rel(
-                                refEntryType.id,
-                                `${articleNode.id}_refEntry_${refNode.id}`,
-                                [],
-                                articleNode.id,
-                                refNode.id
-                            )
-                            db.relops.mergeRel(articleRefRel.toDb())
-
-                            // Create signatures for this reference
-                            if (ref.signatures && ref.signatures.length > 0) {
-                                for (const sig of ref.signatures) {
-                                    // Create signature name attribute (using order as name)
-                                    const sigNameAttr = new kg_interface.AttributeInstance(
-                                        signatureType.AttributeSigName.instance.id,
-                                        `${refNode.id}_sig_${sig.order}`
-                                    )
-
-                                    // Store signature attribute
-                                    db.attrops.mergeAttr(sigNameAttr.toDb())
-
-                                    // Create signature node
-                                    const sigNode = new kg_interface.Node(
-                                        signatureTypeInstance.id,
-                                        [sigNameAttr.id],
-                                        `${refNode.id}_sig_${sig.order}`
-                                    )
-                                    db.nodeops.mergeNode(sigNode.toDb())
-
-                                    // Create reference-signature relation
-                                    const refSigRel = new kg_interface.Rel(
-                                        sigType.id,
-                                        `${refNode.id}_signature_${sigNode.id}`,
-                                        [],
-                                        refNode.id,
-                                        sigNode.id
-                                    )
-                                    db.relops.mergeRel(refSigRel.toDb())
-
-                                    // Create signature-author relation
-                                    if (sig.authorId) {
-                                        const sigAuthorRel = new kg_interface.Rel(
-                                            sigAuthorRelType.id,
-                                            `${sigNode.id}_author_${sig.authorId}`,
-                                            [],
-                                            sigNode.id,
-                                            sig.authorId
-                                        )
-                                        db.relops.mergeRel(sigAuthorRel.toDb())
-                                    }
-
-                                    // Create signature-affiliation relation
-                                    if (sig.affiliationId) {
-                                        const sigAffiliationRel = new kg_interface.Rel(
-                                            sigAffiliationRelType.id,
-                                            `${sigNode.id}_affiliation_${sig.affiliationId}`,
-                                            [],
-                                            sigNode.id,
-                                            sig.affiliationId
-                                        )
-                                        db.relops.mergeRel(sigAffiliationRel.toDb())
-                                    }
-                                }
+                        for (const { reference, profileId } of createdProfiles) {
+                            if (Array.isArray(reference.citations)) {
+                                syncProfileCitations(db, profileId, reference.citations)
                             }
                         }
                     }
@@ -452,184 +700,52 @@ function registerArticleHandlers() {
                         [titleAttr.id, primaryRefAttr.id, pathAttr.id],
                         artTitle
                     )
-                    updatedNode.id = id
-                    db.nodeops.mergeNode(updatedNode.toDb())
+                    const updatedNodeData = updatedNode.toDb()
+                    updatedNodeData.id = id
+                    db.nodeops.mergeNode(updatedNodeData)
 
-                    // Delete old references and their relations
-                    const refEntryType = articleType.ArticleRefEntry.instance
-                    const oldRefRels = db.relops.queryRelsByFromId(refEntryType.id, id)
-                    for (const rel of oldRefRels) {
-                        // Delete signatures for this reference
-                        const sigType = articleType.RefSignature.instance
-                        const sigRels = db.relops.queryRelsByFromId(sigType.id, rel.to)
-                        for (const sigRel of sigRels) {
-                            const sigNode = db.nodeops.queryNodeById(sigRel.to)
-                            if (sigNode) {
-                                for (const attrId of sigNode.attributes) {
-                                    db.attrops.deleteAttr(attrId)
-                                }
-                                db.nodeops.deleteNode(sigRel.to)
+                    // Replace self profiles and their citation lists. Reference
+                    // nodes are preserved whenever the client sends their id or
+                    // profileId so citations from other profiles are not lost.
+                    const oldSelfProfiles = getArticleSelfProfiles(db, id)
+                    const oldSelfProfileIds = new Set(
+                        oldSelfProfiles.map(({ profile }) => profile.id),
+                    )
+                    const keptProfileIds = new Set()
+                    const incomingProfiles = []
+
+                    for (const ref of references || []) {
+                        let existingProfileId = null
+                        if (ref.id && oldSelfProfileIds.has(ref.id)) {
+                            existingProfileId = ref.id
+                        } else if (ref.id) {
+                            const node = db.nodeops.queryNodeById(ref.id)
+                            if (node && node.type === articleType.Reference.instance.id) {
+                                existingProfileId = node.id
                             }
-                            db.relops.deleteRel(sigRel.id)
+                        }
+                        if (!existingProfileId && ref.profileId) {
+                            const node = findReferenceByProfileId(db, ref.profileId)
+                            if (node) existingProfileId = node.id
                         }
 
-                        // Delete reference node
-                        const refNode = db.nodeops.queryNodeById(rel.to)
-                        if (refNode) {
-                            for (const attrId of refNode.attributes) {
-                                db.attrops.deleteAttr(attrId)
-                            }
-                            db.nodeops.deleteNode(rel.to)
-                        }
-                        db.relops.deleteRel(rel.id)
+                        const profile = existingProfileId
+                            ? updateReferenceProfile(db, existingProfileId, ref)
+                            : createReferenceProfile(db, ref)
+                        ensureArticleProfileRelation(db, id, profile.id, "self")
+                        keptProfileIds.add(profile.id)
+                        incomingProfiles.push({ reference: ref, profileId: profile.id })
                     }
 
-                    // Create new references (same logic as add)
-                    if (references && references.length > 0) {
-                        const referenceType = articleType.Reference.instance
-                        const refEntryType = articleType.ArticleRefEntry.instance
-                        const sigType = articleType.RefSignature.instance
-                        const signatureTypeInstance = signatureType.Signature.instance
-                        const sigAuthorRelType = signatureType.SignatureAuthor.instance
-                        const sigAffiliationRelType = signatureType.SignatureAffiliation.instance
+                    for (const { relation, profile } of oldSelfProfiles) {
+                        if (keptProfileIds.has(profile.id)) continue
+                        deleteRelationWithAttributes(db, relation)
+                        deleteProfileIfOrphan(db, profile.id)
+                    }
 
-                        for (const ref of references) {
-                            // Create reference attributes
-                            const refNoAttr = new kg_interface.AttributeInstance(
-                                articleType.AttributeRefNo.instance.id,
-                                ref.refNo !== null && ref.refNo !== undefined ? ref.refNo : 0
-                            )
-                            const refIndexAttr = new kg_interface.AttributeInstance(
-                                articleType.AttributeRefIndex.instance.id,
-                                ref.refIndex || ""
-                            )
-                            const refTitleAttr = new kg_interface.AttributeInstance(
-                                articleType.AttributeRefTitle.instance.id,
-                                ref.refTitle || ""
-                            )
-                            const refPublicationAttr = new kg_interface.AttributeInstance(
-                                articleType.AttributeRefPublication.instance.id,
-                                ref.refPublication || ""
-                            )
-                            const refYearAttr = new kg_interface.AttributeInstance(
-                                articleType.AttributeRefYear.instance.id,
-                                ref.refYear !== null && ref.refYear !== undefined ? ref.refYear : -1
-                            )
-                            const refVolumeAttr = new kg_interface.AttributeInstance(
-                                articleType.AttributeRefVolume.instance.id,
-                                ref.refVolume !== null && ref.refVolume !== undefined ? ref.refVolume : -1
-                            )
-                            const refIssueAttr = new kg_interface.AttributeInstance(
-                                articleType.AttributeRefIssue.instance.id,
-                                ref.refIssue !== null && ref.refIssue !== undefined ? ref.refIssue : -1
-                            )
-                            const refStartPageAttr = new kg_interface.AttributeInstance(
-                                articleType.AttributeRefStartPage.instance.id,
-                                ref.refStartPage !== null && ref.refStartPage !== undefined ? ref.refStartPage : -1
-                            )
-                            const refEndPageAttr = new kg_interface.AttributeInstance(
-                                articleType.AttributeRefEndPage.instance.id,
-                                ref.refEndPage !== null && ref.refEndPage !== undefined ? ref.refEndPage : -1
-                            )
-                            const refDoiAttr = new kg_interface.AttributeInstance(
-                                articleType.AttributeRefDoi.instance.id,
-                                ref.refDoi || ""
-                            )
-                            const refAbsAttr = new kg_interface.AttributeInstance(
-                                articleType.AttributeRefAbstract.instance.id,
-                                ref.refAbs || ""
-                            )
-
-                            // Store reference attributes
-                            db.attrops.mergeAttr(refNoAttr.toDb())
-                            db.attrops.mergeAttr(refIndexAttr.toDb())
-                            db.attrops.mergeAttr(refTitleAttr.toDb())
-                            db.attrops.mergeAttr(refPublicationAttr.toDb())
-                            db.attrops.mergeAttr(refYearAttr.toDb())
-                            db.attrops.mergeAttr(refVolumeAttr.toDb())
-                            db.attrops.mergeAttr(refIssueAttr.toDb())
-                            db.attrops.mergeAttr(refStartPageAttr.toDb())
-                            db.attrops.mergeAttr(refEndPageAttr.toDb())
-                            db.attrops.mergeAttr(refDoiAttr.toDb())
-                            db.attrops.mergeAttr(refAbsAttr.toDb())
-
-                            // Create reference node
-                            const refNode = new kg_interface.Node(
-                                referenceType.id,
-                                [
-                                    refNoAttr.id, refIndexAttr.id, refTitleAttr.id,
-                                    refPublicationAttr.id, refYearAttr.id, refVolumeAttr.id, refIssueAttr.id,
-                                    refStartPageAttr.id, refEndPageAttr.id, refDoiAttr.id, refAbsAttr.id
-                                ],
-                                `${artTitle}_ref_${ref.refNo}`
-                            )
-                            db.nodeops.mergeNode(refNode.toDb())
-
-                            // Create article-reference relation
-                            const articleRefRel = new kg_interface.Rel(
-                                refEntryType.id,
-                                `${id}_refEntry_${refNode.id}`,
-                                [],
-                                id,
-                                refNode.id
-                            )
-                            db.relops.mergeRel(articleRefRel.toDb())
-
-                            // Create signatures for this reference
-                            if (ref.signatures && ref.signatures.length > 0) {
-                                for (const sig of ref.signatures) {
-                                    // Create signature name attribute (using order as name)
-                                    const sigNameAttr = new kg_interface.AttributeInstance(
-                                        signatureType.AttributeSigName.instance.id,
-                                        `${refNode.id}_sig_${sig.order}`
-                                    )
-
-                                    // Store signature attribute
-                                    db.attrops.mergeAttr(sigNameAttr.toDb())
-
-                                    // Create signature node
-                                    const sigNode = new kg_interface.Node(
-                                        signatureTypeInstance.id,
-                                        [sigNameAttr.id],
-                                        `${refNode.id}_sig_${sig.order}`
-                                    )
-                                    db.nodeops.mergeNode(sigNode.toDb())
-
-                                    // Create reference-signature relation
-                                    const refSigRel = new kg_interface.Rel(
-                                        sigType.id,
-                                        `${refNode.id}_signature_${sigNode.id}`,
-                                        [],
-                                        refNode.id,
-                                        sigNode.id
-                                    )
-                                    db.relops.mergeRel(refSigRel.toDb())
-
-                                    // Create signature-author relation
-                                    if (sig.authorId) {
-                                        const sigAuthorRel = new kg_interface.Rel(
-                                            sigAuthorRelType.id,
-                                            `${sigNode.id}_author_${sig.authorId}`,
-                                            [],
-                                            sigNode.id,
-                                            sig.authorId
-                                        )
-                                        db.relops.mergeRel(sigAuthorRel.toDb())
-                                    }
-
-                                    // Create signature-affiliation relation
-                                    if (sig.affiliationId) {
-                                        const sigAffiliationRel = new kg_interface.Rel(
-                                            sigAffiliationRelType.id,
-                                            `${sigNode.id}_affiliation_${sig.affiliationId}`,
-                                            [],
-                                            sigNode.id,
-                                            sig.affiliationId
-                                        )
-                                        db.relops.mergeRel(sigAffiliationRel.toDb())
-                                    }
-                                }
-                            }
+                    for (const { reference, profileId } of incomingProfiles) {
+                        if (Array.isArray(reference.citations)) {
+                            syncProfileCitations(db, profileId, reference.citations)
                         }
                     }
 
@@ -688,33 +804,22 @@ function registerArticleHandlers() {
             return invokeDb((db) => {
                 db.dbops.begin()
                 try {
-                    // Delete all references and their signatures
-                    const refEntryType = articleType.ArticleRefEntry.instance
-                    const refRels = db.relops.queryRelsByFromId(refEntryType.id, id)
-                    for (const rel of refRels) {
-                        // Delete signatures for this reference
-                        const sigType = articleType.RefSignature.instance
-                        const sigRels = db.relops.queryRelsByFromId(sigType.id, rel.to)
-                        for (const sigRel of sigRels) {
-                            const sigNode = db.nodeops.queryNodeById(sigRel.to)
-                            if (sigNode) {
-                                for (const attrId of sigNode.attributes) {
-                                    db.attrops.deleteAttr(attrId)
-                                }
-                                db.nodeops.deleteNode(sigRel.to)
-                            }
-                            db.relops.deleteRel(sigRel.id)
-                        }
+                    // Remove self-profile links, then clean up profiles that are
+                    // no longer referenced (profiles cited by other works remain).
+                    const selfProfiles = getArticleSelfProfiles(db, id)
+                    for (const { relation, profile } of selfProfiles) {
+                        deleteRelationWithAttributes(db, relation)
+                        deleteProfileIfOrphan(db, profile.id)
+                    }
 
-                        // Delete reference node
-                        const refNode = db.nodeops.queryNodeById(rel.to)
-                        if (refNode) {
-                            for (const attrId of refNode.attributes) {
-                                db.attrops.deleteAttr(attrId)
-                            }
-                            db.nodeops.deleteNode(rel.to)
-                        }
-                        db.relops.deleteRel(rel.id)
+                    // Defensive cleanup for legacy ArticleRefEntry relations that
+                    // were not converted into ProfileCitation relations.
+                    const refEntryType = articleType.ArticleRefEntry.instance
+                    const remainingRefRels = db.relops.queryRelsByFromId(refEntryType.id, id)
+                    for (const relation of remainingRefRels) {
+                        const profileId = relation.to
+                        deleteRelationWithAttributes(db, relation)
+                        deleteProfileIfOrphan(db, profileId)
                     }
 
                     // Delete entity tag relations
@@ -749,6 +854,12 @@ function registerArticleHandlers() {
 }
 
 module.exports = {
-    registerArticleHandlers
+    registerArticleHandlers,
+    queryAttributeByType,
+    getRelationAttributeValue,
+    buildReferenceAttributeInstances,
+    getReferencePayload,
+    getProfileCitations,
+    getArticleSelfProfiles,
+    getArticleProfilePayloads,
 }
-

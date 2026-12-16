@@ -6,6 +6,8 @@ class DbOps{
     rollback(){throw new TypeError("not implemented")}
     prepare(stmt, args){throw new TypeError("not implemented")}
     backup(){throw new TypeError("not implemented")}
+    getStateVersion(){throw new TypeError("not implemented")}
+    setStateVersion(version){throw new TypeError("not implemented")}
 
     constructor(db){
         this.db = db

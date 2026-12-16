@@ -44,6 +44,7 @@ interface Reference {
   refAbs?: string
   authors?: string[]
   signatures: ReferenceSignature[]
+  citations?: Reference[]
 }
 
 interface Article {
@@ -478,16 +479,16 @@ function ArticleDetailPage() {
           )}
         </Paper>
 
-        {/* References */}
+        {/* Profiles */}
         <Paper sx={{ p: 3, mb: 3 }}>
           <Typography variant="h6" gutterBottom>
-            References ({article.references.length})
+            Profiles ({article.references.length})
           </Typography>
           <Divider sx={{ my: 2 }} />
 
           {article.references.length === 0 ? (
             <Typography variant="body2" color="text.secondary" sx={{ fontStyle: 'italic' }}>
-              No references added
+              No profiles added
             </Typography>
           ) : (
             <Box sx={{ display: 'flex', flexDirection: 'column', gap: 2 }}>
@@ -608,6 +609,30 @@ function ArticleDetailPage() {
                               </Box>
                             )
                           })}
+                        </Box>
+                      </Box>
+                    )}
+
+                    {ref.citations && ref.citations.length > 0 && (
+                      <Box sx={{ mt: 2 }}>
+                        <Typography variant="caption" color="text.secondary" fontWeight="bold" display="block" gutterBottom>
+                          Citations ({ref.citations.length}):
+                        </Typography>
+                        <Box sx={{ display: 'flex', flexDirection: 'column', gap: 1, mt: 1 }}>
+                          {ref.citations.map((citation, citationIndex) => (
+                            <Paper key={citationIndex} variant="outlined" sx={{ p: 1 }}>
+                              <Typography variant="caption" fontWeight="bold" display="block">
+                                {citation.refTitle || 'Untitled reference'}
+                              </Typography>
+                              <Typography variant="caption" color="text.secondary" display="block">
+                                {citation.refPublication || 'Unknown venue'}
+                                {citation.refYear !== null && citation.refYear !== undefined && Math.floor(citation.refYear) !== -1
+                                  ? ` (${Math.floor(citation.refYear)})`
+                                  : ''}
+                                {citation.refDoi ? ` · DOI: ${citation.refDoi}` : ''}
+                              </Typography>
+                            </Paper>
+                          ))}
                         </Box>
                       </Box>
                     )}
@@ -855,4 +880,3 @@ function ArticleDetailPage() {
 }
 
 export default ArticleDetailPage
-

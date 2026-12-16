@@ -36,7 +36,7 @@ interface Signature {
   name: string;
   authorId: string;
   affiliationId: string;
-  sigNo: number;
+  order: number;
 }
 
 interface SignatureData {
@@ -114,6 +114,7 @@ type EntityItemInput = Omit<EntityItem, 'id'> & { id?: string };
 
 interface ReferenceSignature {
   id?: string;
+  name: string;
   authorId: string;
   affiliationId: string;
   order: number;
@@ -121,6 +122,7 @@ interface ReferenceSignature {
 
 interface Reference {
   id?: string;
+  profileId?: string;
   refNo: number;
   refIndex: string;
   refTitle: string;
@@ -133,6 +135,239 @@ interface Reference {
   refDoi: string;
   refAbs: string;
   signatures: ReferenceSignature[];
+  citations?: Reference[];
+}
+
+interface ProfileItem extends Reference {
+  articleIds: string[];
+  articleTitles: string[];
+}
+
+interface CitationStatsArticle {
+  id: string;
+  title: string;
+  profileIds: string[];
+  profileCount: number;
+  citedByCount: number;
+}
+
+interface CitationStatsProfile extends Reference {
+  articleIds: string[];
+  articleTitles: string[];
+  citedByCount: number;
+  citesCount: number;
+}
+
+interface CitationStatsSignature {
+  id: string;
+  name: string;
+  authorId: string;
+  authorName: string;
+  affiliationId: string;
+  affiliationName: string;
+  profileCount: number;
+  workCount: number;
+  profileWeightedCitedBy: number;
+  dedupCitedBy: number;
+}
+
+interface CitationStatsAuthor {
+  id: string;
+  name: string;
+  signatureCount: number;
+  workCount: number;
+  citedByCount: number;
+}
+
+interface CitationStats {
+  articles: CitationStatsArticle[];
+  profiles: CitationStatsProfile[];
+  signatures: CitationStatsSignature[];
+  authors: CitationStatsAuthor[];
+}
+
+interface DatasetErrorItem {
+  path: string;
+  message: string;
+}
+
+interface DatasetSectionCount {
+  total: number;
+  created: number;
+  updated: number;
+}
+
+interface DatasetSummary {
+  mode: 'merge' | 'replace';
+  input: {
+    domains: number;
+    entities: number;
+    authors: number;
+    affiliations: number;
+    signatures: number;
+    articles: number;
+    profiles: number;
+    citations: number;
+    selfProfiles: number;
+    records: number;
+  };
+  sections: Record<string, DatasetSectionCount>;
+  records: {
+    total: number;
+    created: number;
+    updated: number;
+  };
+  current: {
+    nodes: number;
+    relations: number;
+  };
+  after: {
+    nodes: number;
+    relations: number;
+  };
+}
+
+interface DatasetEnvelope {
+  format: string;
+  formatVersion: string;
+  stateVersion: string;
+  id?: string | null;
+  createdAt?: string | null;
+  producer?: Record<string, string> | null;
+  description?: string | null;
+}
+
+interface DatasetPreviewResult {
+  ok: boolean;
+  mode?: 'merge' | 'replace';
+  detectedFormat?: 'json' | 'yaml';
+  envelope?: DatasetEnvelope;
+  summary?: DatasetSummary;
+  warnings?: DatasetErrorItem[];
+  errors?: DatasetErrorItem[];
+}
+
+interface DatasetExportSummary {
+  domains: number;
+  entities: number;
+  authors: number;
+  affiliations: number;
+  signatures: number;
+  articles: number;
+  profiles: number;
+  citations: number;
+  selfProfiles: number;
+  records: number;
+}
+
+interface DatasetExportResult {
+  success: boolean;
+  format?: 'json' | 'yaml';
+  text?: string;
+  summary?: DatasetExportSummary;
+  stateVersion?: string;
+  error?: string;
+}
+
+interface DatasetSampleResult {
+  success: boolean;
+  json?: string;
+  yaml?: string;
+  error?: string;
+}
+
+interface DatasetCatalogResult {
+  success: boolean;
+  text?: string;
+  counts?: {
+    domains: number;
+    entities: number;
+    authors: number;
+    affiliations: number;
+    signatures: number;
+    articles: number;
+    profiles: number;
+  };
+  stateVersion?: string;
+  error?: string;
+}
+
+interface LlmPublicConfig {
+  protocol: 'openai-compatible';
+  baseUrl: string;
+  model: string;
+  maxToolRounds: number;
+  hasApiKey: boolean;
+  encryptionAvailable: boolean;
+  configured: boolean;
+}
+
+interface LlmConfigResult {
+  success: boolean;
+  config?: LlmPublicConfig;
+  warning?: string | null;
+  error?: string;
+}
+
+interface LlmTestConnectionResult {
+  success: boolean;
+  ok?: boolean;
+  models?: string[];
+  modelCount?: number;
+  error?: string;
+}
+
+interface LlmSourceFileResult {
+  success: boolean;
+  canceled?: boolean;
+  name?: string;
+  format?: string;
+  text?: string;
+  characters?: number;
+  truncated?: boolean;
+  error?: string;
+}
+
+interface LlmProgressEvent {
+  runId?: string;
+  kind: 'assistant' | 'tool_call' | 'tool_result' | 'submitted' | 'error' | 'cancelled';
+  round?: number;
+  callId?: string;
+  name?: string;
+  argsPreview?: string;
+  ok?: boolean;
+  summary?: string;
+  content?: string;
+  message?: string;
+}
+
+interface LlmUsage {
+  prompt_tokens: number;
+  completion_tokens: number;
+  total_tokens: number;
+}
+
+interface LlmRunOptions {
+  runId: string;
+  task: string;
+  sourceText: string;
+  attachments: Array<{ name: string; text: string }>;
+  formatPrompt: string;
+}
+
+interface LlmRunResult {
+  success: boolean;
+  runId?: string;
+  dataset?: Record<string, unknown>;
+  text?: string;
+  summary?: DatasetSummary | null;
+  warnings?: DatasetErrorItem[];
+  trace?: LlmProgressEvent[];
+  rounds?: number;
+  usage?: LlmUsage | null;
+  durationMs?: number;
+  error?: string;
+  cancelled?: boolean;
 }
 
 interface Article {
@@ -171,6 +406,7 @@ declare global {
       initOnly: () => Promise<void>;
     };
     data: {
+      getStateVersion: () => Promise<string | null>;
       backup: (targetDir: string, includeConfig: boolean) => Promise<boolean>;
       restore: (sourceDir: string, includeConfig: boolean) => Promise<boolean>;
       reset: (includeConfig: boolean) => Promise<boolean>;
@@ -178,6 +414,14 @@ declare global {
     };
     electron: {
       readFile: (filePath: string) => Promise<Buffer>;
+      readTextFile: (filePath: string) => Promise<string>;
+      selectDatasetFile: () => Promise<string | null>;
+      saveDatasetFile: (options: {
+        content: string;
+        defaultFileName?: string;
+        format?: 'json' | 'yaml';
+      }) => Promise<{ success: boolean; path?: string; canceled?: boolean; error?: string }>;
+      copyText: (text: string) => Promise<{ success: boolean; error?: string }>;
       selectFile: () => Promise<string | null>;
     };
     affiliation: {
@@ -245,6 +489,43 @@ declare global {
       entityImprovementPath: (entityId: string) => Promise<SearchGraphResult>;
       problemDefinitionsAndSolutions: (problemId: string) => Promise<SearchGraphResult>;
       oneHopNeighbors: (nodeId: string) => Promise<SearchGraphResult>;
+    };
+    profile: {
+      getAll: () => Promise<ProfileItem[]>;
+    };
+    citation: {
+      getStats: () => Promise<CitationStats>;
+    };
+    dataset: {
+      exportData: (options?: { format?: 'json' | 'yaml' }) => Promise<DatasetExportResult>;
+      preview: (options: {
+        content: string;
+        mode?: 'merge' | 'replace';
+        sourceFile?: string | null;
+      }) => Promise<DatasetPreviewResult>;
+      importData: (options: {
+        content: string;
+        mode?: 'merge' | 'replace';
+        sourceFile?: string | null;
+      }) => Promise<DatasetPreviewResult>;
+      getSample: () => Promise<DatasetSampleResult>;
+      getCatalog: () => Promise<DatasetCatalogResult>;
+    };
+    llm: {
+      getConfig: () => Promise<{ success: boolean; config?: LlmPublicConfig; error?: string }>;
+      saveConfig: (config: {
+        baseUrl?: string;
+        model?: string;
+        apiKey?: string;
+        clearApiKey?: boolean;
+        maxToolRounds?: number;
+      }) => Promise<LlmConfigResult>;
+      testConnection: () => Promise<LlmTestConnectionResult>;
+      chooseSourceFile: () => Promise<LlmSourceFileResult>;
+      run: (options: LlmRunOptions) => Promise<LlmRunResult>;
+      cancel: (runId: string) => Promise<{ success: boolean; error?: string }>;
+      onProgress: (callback: (event: LlmProgressEvent) => void) => void;
+      offProgress: () => void;
     };
   }
 }

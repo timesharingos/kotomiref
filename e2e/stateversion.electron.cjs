@@ -1,0 +1,1125 @@
+const assert = require("node:assert/strict")
+const fs = require("node:fs")
+const http = require("node:http")
+const os = require("node:os")
+const path = require("node:path")
+const { _electron: electron } = require("playwright-core")
+const { createTables } = require("../electron/db/sqlite/init.cjs")
+const { INITIAL_STATE_VERSION } = require("../electron/db/sqlite/stateversion.cjs")
+
+const APP_ROOT = path.resolve(__dirname, "..")
+const DIST_INDEX = path.join(APP_ROOT, "dist", "index.html")
+
+function openDatabase(filePath) {
+    // Local Node and CI use different SQLite drivers. Both expose the small
+    // prepare/run/get surface used here and by the stateversion helpers.
+    try {
+        const { DatabaseSync } = require("node:sqlite")
+        return new DatabaseSync(filePath)
+    } catch {
+        const Database = require("better-sqlite3")
+        return new Database(filePath)
+    }
+}
+
+function queryOne(filePath, sql, ...params) {
+    const db = openDatabase(filePath)
+    try {
+        return db.prepare(sql).get(...params)
+    } finally {
+        db.close()
+    }
+}
+
+function seedConfig(userDataDir) {
+    fs.mkdirSync(userDataDir, { recursive: true })
+    const config = {
+        dbmode: "sqlite",
+        filemode: "readonly",
+        filedir: "",
+        initialized: true,
+        stateVersion: "0.0.0",
+        compatibleVersion: "0.0.0",
+    }
+    fs.writeFileSync(path.join(userDataDir, "config.json"), JSON.stringify(config, null, 2), "utf8")
+}
+
+// A database created before stateversion existed: all current tables, but no
+// meta table at all, plus one row that must survive the upgrade.
+function seedLegacyDatabase(dbPath) {
+    const db = openDatabase(dbPath)
+    try {
+        createTables(db)
+        db.exec("DROP TABLE meta")
+        db.prepare("INSERT INTO type (id, typeclass, typename, supertype, args) VALUES (?, ?, ?, ?, ?)")
+            .run("type_legacy", "primitive", "string", null, "null")
+    } finally {
+        db.close()
+    }
+}
+
+function seedExistingStateVersion(dbPath, version) {
+    const db = openDatabase(dbPath)
+    try {
+        createTables(db)
+        db.prepare("INSERT INTO meta (key, value) VALUES (?, ?)").run("stateversion", version)
+        db.prepare("INSERT INTO type (id, typeclass, typename, supertype, args) VALUES (?, ?, ?, ?, ?)")
+            .run("type_legacy", "primitive", "string", null, "null")
+    } finally {
+        db.close()
+    }
+}
+
+async function launchApp({ userDataDir, dbPath }) {
+    const app = await electron.launch({
+        args: [APP_ROOT],
+        cwd: APP_ROOT,
+        env: {
+            ...process.env,
+            NODE_ENV: "prod",
+            KOTOMIREF_USER_DATA: userDataDir,
+            KOTOMIREF_DB_PATH: dbPath,
+        },
+        timeout: 30000,
+    })
+
+    app.process().stderr?.on("data", (chunk) => {
+        const text = chunk.toString()
+        if (text.trim()) console.error(`[electron stderr] ${text.trimEnd()}`)
+    })
+    return app
+}
+
+async function waitForStateVersionOnPage(page, expected) {
+    await page.getByRole("tab", { name: "Settings" }).waitFor({ state: "visible", timeout: 30000 })
+    await page.getByRole("tab", { name: "Settings" }).click()
+
+    const value = page.getByTestId("db-state-version")
+    await value.waitFor({ state: "visible", timeout: 30000 })
+    await page.waitForFunction(
+        (expectedValue) => {
+            const el = document.querySelector('[data-testid="db-state-version"]')
+            return !!el && el.textContent?.trim() === expectedValue
+        },
+        expected,
+        { timeout: 30000 },
+    )
+
+    const text = (await value.innerText()).trim()
+    assert.equal(text, expected, "Settings page should display the database stateversion")
+    return page
+}
+
+async function waitForStateVersionInUi(app, expected) {
+    const page = await app.firstWindow({ timeout: 30000 })
+    return waitForStateVersionOnPage(page, expected)
+}
+
+async function initializeFreshApp(app) {
+    const configPage = await app.firstWindow({ timeout: 30000 })
+    await configPage
+        .getByRole("heading", { name: "Initial Configuration" })
+        .waitFor({ state: "visible", timeout: 30000 })
+
+    const mainWindowPromise = app.waitForEvent("window", { timeout: 30000 })
+    await configPage.getByRole("button", { name: "Save Configuration" }).click()
+    return mainWindowPromise
+}
+
+async function withTempWorkspace(run) {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), "kotomiref-stateversion-e2e-"))
+    const userDataDir = path.join(root, "userData")
+    const dbPath = path.join(userDataDir, "kotomiref.db")
+    let app
+
+    try {
+        await run({
+            root,
+            userDataDir,
+            dbPath,
+            launch: async () => {
+                app = await launchApp({ userDataDir, dbPath })
+                return app
+            },
+            close: async () => {
+                if (app) {
+                    await app.close()
+                    app = undefined
+                }
+            },
+        })
+    } finally {
+        if (app) {
+            await app.close().catch(() => {})
+        }
+        fs.rmSync(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 })
+    }
+}
+
+// A tiny OpenAI-compatible provider used by the AI Ingest E2E scenario. It
+// checks auth/model, serves /v1/models and scripts three chat completions:
+// inspect the catalog, submit an invalid candidate, then submit a corrected one.
+async function startMockProvider() {
+    const invalidDataset = {
+        format: "kotomiref.dataset",
+        formatVersion: "2.0",
+        stateVersion: INITIAL_STATE_VERSION,
+        articles: [
+            {
+                id: "article:ai-followup",
+                kind: "article",
+                title: "AI Follow-up",
+                primaryProfile: "profile:ai-followup",
+                profiles: ["profile:ai-followup"],
+                entityTags: ["object:transformer"],
+            },
+        ],
+        profiles: [
+            {
+                id: "profile:ai-followup",
+                kind: "profile",
+                title: "AI Follow-up",
+                citations: ["profile:missing"],
+            },
+        ],
+    }
+    const validDataset = {
+        ...invalidDataset,
+        profiles: [
+            {
+                id: "profile:ai-followup",
+                kind: "profile",
+                title: "AI Follow-up",
+                citations: ["profile:p3"],
+            },
+        ],
+    }
+    const call = (id, name, args) => ({
+        id,
+        type: "function",
+        function: { name, arguments: JSON.stringify(args) },
+    })
+    const script = [
+        {
+            delayMs: 0,
+            content: null,
+            toolCall: call("call_inspect", "get_library_catalog", {}),
+        },
+        {
+            delayMs: 0,
+            content: "I will submit a draft candidate.",
+            toolCall: call("call_submit_bad", "submit_dataset", { dataset: invalidDataset }),
+        },
+        {
+            delayMs: 3000,
+            content: null,
+            toolCall: call("call_submit_good", "submit_dataset", { dataset: validDataset }),
+        },
+    ]
+    const requests = []
+    let chatIndex = 0
+
+    const send = (res, status, payload) => {
+        if (res.writableEnded) return
+        const body = JSON.stringify(payload)
+        res.writeHead(status, {
+            "content-type": "application/json",
+            "content-length": Buffer.byteLength(body),
+        })
+        res.end(body)
+    }
+
+    const server = http.createServer((req, res) => {
+        const chunks = []
+        req.on("data", chunk => chunks.push(chunk))
+        req.on("end", () => {
+            const url = new URL(req.url, "http://127.0.0.1")
+            let body = null
+            if (chunks.length > 0) {
+                try {
+                    body = JSON.parse(Buffer.concat(chunks).toString("utf-8"))
+                } catch {
+                    send(res, 400, { error: { message: "invalid JSON body" } })
+                    return
+                }
+            }
+            requests.push({
+                method: req.method,
+                path: url.pathname,
+                headers: req.headers,
+                body,
+            })
+
+            if (url.pathname === "/v1/models") {
+                if (req.headers.authorization !== "Bearer test-key") {
+                    send(res, 401, { error: { message: "invalid api key" } })
+                    return
+                }
+                send(res, 200, {
+                    object: "list",
+                    data: [{ id: "mock-model", object: "model" }],
+                })
+                return
+            }
+
+            if (url.pathname === "/v1/chat/completions") {
+                if (req.headers.authorization !== "Bearer test-key") {
+                    send(res, 401, { error: { message: "invalid api key" } })
+                    return
+                }
+                if (body?.model !== "mock-model") {
+                    send(res, 400, { error: { message: "unexpected model" } })
+                    return
+                }
+                if (!Array.isArray(body?.tools) || body.tools.length === 0) {
+                    send(res, 400, { error: { message: "tools were not sent" } })
+                    return
+                }
+                const entry = script[chatIndex]
+                chatIndex += 1
+                if (!entry) {
+                    send(res, 500, { error: { message: "mock script exhausted" } })
+                    return
+                }
+                const payload = {
+                    id: `chatcmpl-${chatIndex}`,
+                    object: "chat.completion",
+                    created: Math.floor(Date.now() / 1000),
+                    model: body.model,
+                    choices: [{
+                        index: 0,
+                        message: {
+                            role: "assistant",
+                            content: entry.content,
+                            tool_calls: [entry.toolCall],
+                        },
+                        finish_reason: "tool_calls",
+                    }],
+                    usage: { prompt_tokens: 100, completion_tokens: 20, total_tokens: 120 },
+                }
+                if (entry.delayMs > 0) {
+                    setTimeout(() => send(res, 200, payload), entry.delayMs)
+                } else {
+                    send(res, 200, payload)
+                }
+                return
+            }
+
+            send(res, 404, { error: { message: "not found" } })
+        })
+    })
+
+    await new Promise((resolve, reject) => {
+        server.once("error", reject)
+        server.listen(0, "127.0.0.1", resolve)
+    })
+    const address = server.address()
+    return {
+        baseUrl: `http://127.0.0.1:${address.port}/v1`,
+        requests,
+        async close() {
+            server.closeAllConnections?.()
+            await new Promise(resolve => server.close(() => resolve()))
+        },
+    }
+}
+
+// The electron app is launched per scenario through withTempWorkspace. Keeping
+// the assertions in one main function makes failures explicit when run as a
+// standalone script.
+async function main() {
+    assert.ok(fs.existsSync(DIST_INDEX), "dist/index.html is missing; run npm run build before the E2E test")
+
+    console.log("E2E 1/7: add stateversion to a legacy database and display it in the renderer")
+    await withTempWorkspace(async ({ userDataDir, dbPath, launch, close }) => {
+        seedConfig(userDataDir)
+        seedLegacyDatabase(dbPath)
+        assert.equal(
+            queryOne(dbPath, "SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'meta'"),
+            undefined,
+            "seeded legacy database must not have a meta table",
+        )
+
+        const app = await launch()
+        await waitForStateVersionInUi(app, INITIAL_STATE_VERSION)
+        assert.equal(
+            queryOne(dbPath, "SELECT value FROM meta WHERE key = ?", "stateversion").value,
+            INITIAL_STATE_VERSION,
+        )
+        assert.equal(
+            queryOne(dbPath, "SELECT typename FROM type WHERE id = ?", "type_legacy").typename,
+            "string",
+            "legacy data must survive the upgrade",
+        )
+        assert.ok(
+            queryOne(dbPath, "SELECT COUNT(*) AS count FROM schema_migration").count >= 1,
+            "the Electron main process must record applied migrations",
+        )
+        assert.equal(
+            queryOne(
+                dbPath,
+                "SELECT COUNT(*) AS count FROM type WHERE typename IN ('refEntryRole', 'refProfileId')",
+            ).count,
+            2,
+            "the profile fields must be seeded by the migration",
+        )
+        await close()
+
+        // Opening the same database again must keep the same stateversion.
+        const secondApp = await launch()
+        await waitForStateVersionInUi(secondApp, INITIAL_STATE_VERSION)
+        assert.equal(
+            queryOne(dbPath, "SELECT COUNT(*) AS count FROM meta WHERE key = ?", "stateversion").count,
+            1,
+        )
+        await close()
+    })
+
+    console.log("E2E 2/7: rerun a migration when the target stateversion has no ledger entry")
+    await withTempWorkspace(async ({ userDataDir, dbPath, launch, close }) => {
+        seedConfig(userDataDir)
+        seedExistingStateVersion(dbPath, INITIAL_STATE_VERSION)
+
+        const app = await launch()
+        await waitForStateVersionInUi(app, INITIAL_STATE_VERSION)
+        assert.equal(
+            queryOne(dbPath, "SELECT value FROM meta WHERE key = ?", "stateversion").value,
+            INITIAL_STATE_VERSION,
+            "the target stateversion must stay unchanged",
+        )
+        assert.ok(
+            queryOne(dbPath, "SELECT COUNT(*) AS count FROM schema_migration").count >= 1,
+            "a target-version database without a ledger entry must still be migrated",
+        )
+        assert.equal(
+            queryOne(
+                dbPath,
+                "SELECT COUNT(*) AS count FROM type WHERE typename IN ('refEntryRole', 'refProfileId')",
+            ).count,
+            2,
+            "the ledger repair must add the profile field types",
+        )
+        await close()
+    })
+
+    console.log("E2E 3/7: initialize a fresh database from the configuration page")
+    await withTempWorkspace(async ({ userDataDir, dbPath, launch, close }) => {
+        // No config.json and no database: the app must show initial setup.
+        const app = await launch()
+        const configPage = await app.firstWindow({ timeout: 30000 })
+        await configPage
+            .getByRole("heading", { name: "Initial Configuration" })
+            .waitFor({ state: "visible", timeout: 30000 })
+        assert.equal(
+            await configPage.evaluate(() => window.data.getStateVersion()),
+            null,
+            "stateversion must be null before a database has been initialized",
+        )
+
+        const mainWindowPromise = app.waitForEvent("window", { timeout: 30000 })
+        await configPage.getByRole("button", { name: "Save Configuration" }).click()
+        const mainPage = await mainWindowPromise
+
+        await waitForStateVersionOnPage(mainPage, INITIAL_STATE_VERSION)
+        assert.equal(
+            queryOne(dbPath, "SELECT value FROM meta WHERE key = ?", "stateversion").value,
+            INITIAL_STATE_VERSION,
+        )
+        assert.ok(
+            queryOne(dbPath, "SELECT COUNT(*) AS count FROM type").count > 0,
+            "fresh initialization should also seed the knowledge-graph types",
+        )
+        await close()
+    })
+
+    console.log("E2E 4/7: record per-profile citations, reuse profiles and aggregate citation stats")
+    await withTempWorkspace(async ({ dbPath, launch, close }) => {
+        const app = await launch()
+        const mainPage = await initializeFreshApp(app)
+
+        const result = await mainPage.evaluate(async () => {
+            const f1 = await window.affiliation.add({ name: "E2E Affiliation 1", parentId: null })
+            const f2 = await window.affiliation.add({ name: "E2E Affiliation 2", parentId: null })
+            if (!f1.success || !f2.success) throw new Error("failed to seed affiliations")
+            const alice = await window.author.add({ name: "E2E Alice", affiliations: [] })
+            const bob = await window.author.add({ name: "E2E Bob", affiliations: [] })
+            if (!alice.success || !bob.success) throw new Error("failed to seed authors")
+
+            const makeReference = (refNo, title, publication, doi, signatures) => ({
+                refNo,
+                refIndex: `e2e-${refNo}`,
+                refTitle: title,
+                refYear: 2026,
+                refPublication: publication,
+                refVolume: null,
+                refIssue: null,
+                refStartPage: 1,
+                refEndPage: 10,
+                refDoi: doi,
+                refAbs: "E2E abstract",
+                signatures,
+            })
+
+            const citedArticleResult = await window.article.add({
+                artTitle: "Cited Article",
+                artPath: "",
+                artPrimaryRefEntry: 0,
+                references: [
+                    makeReference(0, "Cited Article", "E2E Venue", "10.0/e2e-cited", [
+                        { name: "Alice", authorId: alice.id, affiliationId: f1.id, order: 1 },
+                        { name: "Bob", authorId: bob.id, affiliationId: f1.id, order: 2 },
+                    ])
+                ],
+                entityTags: [],
+                contributions: [],
+            })
+            if (!citedArticleResult.success) throw new Error(`cited article add failed: ${citedArticleResult.error}`)
+            const citedArticle = await window.article.getById(citedArticleResult.id)
+            const citedProfile = citedArticle.references[0]
+
+            const externalCitation = makeReference(
+                1,
+                "External Cited Work",
+                "External Venue",
+                "10.0/e2e-external",
+                [{ name: "Bob", authorId: bob.id, affiliationId: f2.id, order: 1 }]
+            )
+            const citingArticleResult = await window.article.add({
+                artTitle: "Citing Article",
+                artPath: "",
+                artPrimaryRefEntry: 0,
+                references: [
+                    {
+                        ...makeReference(0, "Citing Article Profile 1", "arXiv", "10.0/e2e-p1", [
+                            { name: "Bob", authorId: bob.id, affiliationId: f1.id, order: 1 },
+                        ]),
+                        citations: [citedProfile, externalCitation],
+                    },
+                    {
+                        ...makeReference(1, "Citing Article Profile 2", "Journal", "10.0/e2e-p2", [
+                            { name: "Bob", authorId: bob.id, affiliationId: f2.id, order: 1 },
+                        ]),
+                        citations: [citedProfile],
+                    },
+                ],
+                entityTags: [],
+                contributions: [],
+            })
+            if (!citingArticleResult.success) throw new Error(`citing article add failed: ${citingArticleResult.error}`)
+            const citingArticle = await window.article.getById(citingArticleResult.id)
+            const externalProfileId = citingArticle.references[0].citations[1].id
+
+            const updateResult = await window.article.update({
+                ...citingArticle,
+                artTitle: "Citing Article Updated",
+                references: citingArticle.references.map((reference, index) => ({
+                    ...reference,
+                    citations: index === 0 ? [citedProfile] : reference.citations,
+                })),
+            })
+            if (!updateResult.success) throw new Error(`citing article update failed: ${updateResult.error}`)
+            const updatedCitingArticle = await window.article.getById(citingArticleResult.id)
+            const stats = await window.citation.getStats()
+
+            return {
+                authorIds: { alice: alice.id, bob: bob.id },
+                citedArticleId: citedArticleResult.id,
+                citingArticleId: citingArticleResult.id,
+                citedProfileId: citedProfile.id,
+                externalProfileId,
+                citedArticle,
+                citingArticle,
+                updatedCitingArticle,
+                stats,
+            }
+        })
+
+        assert.equal(result.citingArticle.references.length, 2)
+        assert.equal(result.citingArticle.references[0].citations.length, 2)
+        assert.equal(result.citingArticle.references[1].citations.length, 1)
+        assert.equal(result.citingArticle.references[0].citations[0].id, result.citedProfileId)
+        assert.equal(result.citingArticle.references[1].citations[0].id, result.citedProfileId)
+        assert.equal(result.citingArticle.references[0].citations[1].refTitle, "External Cited Work")
+        assert.equal(result.updatedCitingArticle.artTitle, "Citing Article Updated")
+        assert.equal(result.updatedCitingArticle.references[0].citations.length, 1)
+        assert.deepEqual(
+            result.updatedCitingArticle.references.map((reference) => reference.profileId),
+            result.citingArticle.references.map((reference) => reference.profileId),
+            "profile ids must remain stable across an update",
+        )
+        assert.deepEqual(
+            result.updatedCitingArticle.references.map((reference) => reference.id),
+            result.citingArticle.references.map((reference) => reference.id),
+            "profile node ids must remain stable across an update",
+        )
+
+        const citedArticleStats = result.stats.articles.find((article) => article.id === result.citedArticleId)
+        const citingArticleStats = result.stats.articles.find((article) => article.id === result.citingArticleId)
+        const citedProfileStats = result.stats.profiles.find((profile) => profile.id === result.citedProfileId)
+        const citingProfileStats = result.stats.profiles.find(
+            (profile) => profile.id === result.updatedCitingArticle.references[0].id,
+        )
+        const aliceSignature = result.stats.signatures.find(
+            (signature) => signature.authorId === result.authorIds.alice,
+        )
+        const aliceAuthor = result.stats.authors.find((author) => author.id === result.authorIds.alice)
+
+        assert.equal(citedArticleStats.citedByCount, 1)
+        assert.equal(citingArticleStats.citedByCount, 0)
+        assert.equal(citedProfileStats.citedByCount, 1)
+        assert.equal(citedProfileStats.citesCount, 0)
+        assert.equal(citingProfileStats.citesCount, 1)
+        assert.equal(citingProfileStats.citedByCount, 0)
+        assert.equal(aliceSignature.profileWeightedCitedBy, 1)
+        assert.equal(aliceSignature.dedupCitedBy, 1)
+        assert.equal(aliceAuthor.citedByCount, 1)
+        assert.equal(
+            result.stats.profiles.some((profile) => profile.id === result.externalProfileId),
+            false,
+            "the removed external citation profile should be cleaned up when it is orphaned",
+        )
+
+        // Dataset export must understand data created through the normal UI APIs.
+        const apiExport = await mainPage.evaluate(async () => {
+            return window.dataset.exportData({ format: "json" })
+        })
+        assert.equal(apiExport.success, true)
+        assert.equal(apiExport.summary.articles, 2)
+        assert.equal(apiExport.summary.profiles, 3)
+        assert.equal(apiExport.summary.signatures, 3)
+        assert.equal(apiExport.summary.citations, 2)
+        assert.match(apiExport.text, /"format": "kotomiref\.dataset"/)
+        assert.match(apiExport.text, /Citing Article Profile 1/)
+
+        await mainPage.evaluate(() => {
+            window.location.hash = "#/citations"
+        })
+        await mainPage.getByRole("heading", { name: "Citations" }).waitFor()
+        await mainPage.getByText("Cited Article").first().waitFor()
+        await mainPage.getByRole("tab", { name: "Profiles" }).click()
+        await mainPage.getByText("Citing Article Profile 1").first().waitFor()
+        await mainPage.getByRole("tab", { name: "Signatures" }).click()
+        await mainPage.getByText("E2E Alice").first().waitFor()
+        await mainPage.getByRole("tab", { name: "Authors" }).click()
+        await mainPage.getByText("E2E Alice").first().waitFor()
+
+        await close()
+
+        assert.equal(
+            queryOne(
+                dbPath,
+                "SELECT COUNT(*) AS count FROM rel r JOIN type t ON t.id = r.type WHERE t.typename = 'profileCitation'",
+            ).count,
+            2,
+            "two profiles cite the cited profile",
+        )
+        assert.equal(
+            queryOne(dbPath, "SELECT id FROM node WHERE id = ?", result.externalProfileId),
+            undefined,
+            "external profile should be deleted after its last citation is removed",
+        )
+    })
+
+    console.log("E2E 5/7: edit per-profile citations in the article dialog and reuse an existing profile")
+    await withTempWorkspace(async ({ dbPath, launch, close }) => {
+        const app = await launch()
+        const mainPage = await initializeFreshApp(app)
+        const articleFilePath = path.join(APP_ROOT, "README.md")
+
+        const seeded = await mainPage.evaluate(async (filePath) => {
+            const makeReference = (refNo, title) => ({
+                refNo,
+                refIndex: `ui-${refNo}`,
+                refTitle: title,
+                refYear: 2026,
+                refPublication: "UI Venue",
+                refVolume: null,
+                refIssue: null,
+                refStartPage: 1,
+                refEndPage: 10,
+                refDoi: `10.0/ui-${refNo}`,
+                refAbs: "UI abstract",
+                signatures: [],
+            })
+
+            const citedArticleResult = await window.article.add({
+                artTitle: "UI Cited Article",
+                artPath: filePath,
+                artPrimaryRefEntry: 0,
+                references: [makeReference(0, "UI Cited Profile")],
+                entityTags: [],
+                contributions: [],
+            })
+            if (!citedArticleResult.success) throw new Error(`UI cited article add failed: ${citedArticleResult.error}`)
+
+            const extraArticleResult = await window.article.add({
+                artTitle: "UI Extra Article",
+                artPath: filePath,
+                artPrimaryRefEntry: 0,
+                references: [makeReference(0, "UI Extra Profile")],
+                entityTags: [],
+                contributions: [],
+            })
+            if (!extraArticleResult.success) throw new Error(`UI extra article add failed: ${extraArticleResult.error}`)
+
+            const citedArticle = await window.article.getById(citedArticleResult.id)
+            const extraArticle = await window.article.getById(extraArticleResult.id)
+            const citedProfile = citedArticle.references[0]
+            const extraProfile = extraArticle.references[0]
+
+            const citingArticleResult = await window.article.add({
+                artTitle: "UI Citing Article",
+                artPath: filePath,
+                artPrimaryRefEntry: 0,
+                references: [
+                    {
+                        ...makeReference(0, "UI Citing Profile"),
+                        citations: [citedProfile],
+                    }
+                ],
+                entityTags: [],
+                contributions: [],
+            })
+            if (!citingArticleResult.success) throw new Error(`UI citing article add failed: ${citingArticleResult.error}`)
+
+            return {
+                citedArticleId: citedArticleResult.id,
+                extraArticleId: extraArticleResult.id,
+                citingArticleId: citingArticleResult.id,
+                citedProfileId: citedProfile.id,
+                extraProfileId: extraProfile.id,
+            }
+        }, articleFilePath)
+
+        await mainPage.evaluate(() => {
+            window.location.hash = "#/article"
+        })
+        await mainPage.getByText("UI Citing Article").first().waitFor()
+
+        const row = mainPage.locator("tr", { hasText: "UI Citing Article" }).first()
+        await row.locator('button[title="Edit"]').click()
+
+        const dialog = mainPage.getByRole("dialog")
+        await dialog.getByText("Edit Article").waitFor()
+        await dialog.getByLabel("Article Title").waitFor()
+        await mainPage.waitForFunction(
+            (input) => input && input.value === "UI Citing Article",
+            await dialog.getByLabel("Article Title").elementHandle(),
+        )
+
+        await dialog.getByRole("button", { name: "Next" }).click()
+        await dialog.getByRole("button", { name: "Next" }).click()
+        await dialog.getByRole("heading", { name: "Citations", exact: true }).waitFor()
+        await dialog.getByText("UI Cited Profile").first().waitFor()
+
+        const citationCombo = dialog.getByRole("combobox", { name: "Cite an Existing Profile" })
+        await citationCombo.click()
+        await citationCombo.fill("UI Extra Profile")
+        await mainPage.getByRole("option", { name: /UI Extra Profile/ }).click()
+        await dialog.getByText("UI Extra Profile").first().waitFor()
+
+        await dialog.getByRole("button", { name: "Remove" }).last().click()
+        await dialog.getByText("UI Extra Profile").waitFor({ state: "detached" })
+
+        await citationCombo.click()
+        await citationCombo.fill("UI Extra Profile")
+        await mainPage.getByRole("option", { name: /UI Extra Profile/ }).click()
+        await dialog.getByText("UI Extra Profile").first().waitFor()
+
+        await dialog.getByRole("button", { name: "Next" }).click()
+        await dialog.getByRole("button", { name: "Next" }).click()
+        await dialog.getByRole("button", { name: "Next" }).click()
+        await dialog.getByRole("button", { name: "Confirm & Save" }).click()
+        await dialog.waitFor({ state: "detached" })
+
+        const updated = await mainPage.evaluate(
+            async (articleId) => window.article.getById(articleId),
+            seeded.citingArticleId,
+        )
+        assert.equal(updated.references.length, 1)
+        assert.equal(updated.references[0].citations.length, 2)
+        assert.deepEqual(
+            updated.references[0].citations.map((citation) => citation.id),
+            [seeded.citedProfileId, seeded.extraProfileId],
+            "the citation list should contain the existing cited profile and the reused extra profile",
+        )
+
+        await close()
+
+        assert.equal(
+            queryOne(
+                dbPath,
+                "SELECT COUNT(*) AS count FROM rel r JOIN type t ON t.id = r.type WHERE t.typename = 'profileCitation'",
+            ).count,
+            2,
+            "the dialog should persist two profile citations",
+        )
+        assert.ok(
+            queryOne(dbPath, "SELECT id FROM node WHERE id = ?", seeded.extraProfileId),
+            "the reused extra profile should still exist",
+        )
+    })
+
+    console.log("E2E 6/7: export and import datasets through the Import/Export tab")
+    await withTempWorkspace(async ({ dbPath, launch, close }) => {
+        const app = await launch()
+        const mainPage = await initializeFreshApp(app)
+
+        await mainPage.getByRole("tab", { name: "Import/Export" }).click()
+        await mainPage.getByRole("heading", { name: "Import / Export" }).waitFor()
+        await mainPage.getByText("Library export").waitFor()
+        await mainPage.getByText("0 records", { exact: true }).waitFor()
+
+        // Load the built-in example through the guide tab, then import it.
+        await mainPage.getByRole("tab", { name: "Format & LLM", exact: true }).click()
+        await mainPage.getByText("Format essentials").waitFor()
+        await mainPage.getByRole("button", { name: "Use in Import", exact: true }).click()
+        await mainPage.getByRole("heading", { name: "Import a dataset" }).waitFor()
+
+        const importEditor = mainPage.getByLabel("Dataset content (JSON or YAML)")
+        await importEditor.waitFor()
+        await mainPage.waitForFunction(
+            (element) => element && element.value.includes("kotomiref.dataset"),
+            await importEditor.elementHandle(),
+        )
+
+        await mainPage.getByRole("button", { name: "Validate & Preview", exact: true }).click()
+        await mainPage.getByText(/Dataset is valid/).waitFor()
+        await mainPage.getByText("Records in file: 23").waitFor()
+
+        await mainPage.getByRole("button", { name: "Apply Import", exact: true }).click()
+        await mainPage.getByText("Import completed.").waitFor()
+
+        const firstImport = await mainPage.evaluate(async () => {
+            const articles = await window.article.getAll()
+            const profiles = await window.profile.getAll()
+            const stats = await window.citation.getStats()
+            const exportedJson = await window.dataset.exportData({ format: "json" })
+            const exportedYaml = await window.dataset.exportData({ format: "yaml" })
+            return {
+                articleCount: articles.length,
+                profileCount: profiles.length,
+                stats,
+                exportedJson,
+                exportedYaml,
+            }
+        })
+
+        assert.equal(firstImport.articleCount, 2)
+        assert.equal(firstImport.profileCount, 4)
+        assert.equal(firstImport.stats.articles.length, 2)
+        assert.equal(firstImport.stats.profiles.length, 4)
+        assert.equal(firstImport.exportedJson.summary.records, 23)
+        assert.equal(firstImport.exportedJson.summary.citations, 3)
+        assert.equal(firstImport.exportedJson.summary.selfProfiles, 3)
+        assert.match(firstImport.exportedJson.text, /"review": "draft"/)
+        assert.match(firstImport.exportedJson.text, /"provenance"/)
+        assert.match(firstImport.exportedYaml.text, /kotomiref\.dataset/)
+        assert.match(firstImport.exportedYaml.text, /provenance/)
+
+        await mainPage.getByRole("tab", { name: "Export", exact: true }).click()
+        await mainPage.getByText("Library export").waitFor()
+        await mainPage.getByText("23 records", { exact: true }).waitFor()
+        await mainPage.getByRole("button", { name: "YAML", exact: true }).click()
+        await mainPage.getByText("YAML preview").waitFor()
+        const yamlPreview = await mainPage.locator("pre").first().innerText()
+        assert.match(yamlPreview, /format: kotomiref\.dataset/)
+        assert.match(yamlPreview, /provenance:/)
+
+        // Incremental merge: cite existing profiles/signatures/entities without repeating them.
+        await mainPage.getByRole("tab", { name: "Format & LLM", exact: true }).click()
+        await mainPage.getByText("Existing library catalog").waitFor()
+        await mainPage.getByText("4 profiles", { exact: true }).waitFor()
+
+        const incremental = {
+            format: "kotomiref.dataset",
+            formatVersion: "2.0",
+            stateVersion: INITIAL_STATE_VERSION,
+            articles: [
+                {
+                    id: "article:incremental",
+                    kind: "article",
+                    title: "Incremental Follow-up",
+                    primaryProfile: "profile:incremental",
+                    profiles: ["profile:incremental"],
+                    entityTags: ["object:transformer", "entity:orphan"],
+                    contributions: ["contribution:sparse-attention-8k"],
+                },
+            ],
+            profiles: [
+                {
+                    id: "profile:incremental",
+                    kind: "profile",
+                    title: "Incremental Follow-up",
+                    year: 2026,
+                    signatures: ["signature:alice@example"],
+                    citations: ["profile:p3"],
+                },
+            ],
+        }
+
+        await mainPage.getByRole("tab", { name: "Import", exact: true }).click()
+        await mainPage.getByLabel("Dataset content (JSON or YAML)").fill(JSON.stringify(incremental))
+        await mainPage.getByRole("button", { name: "Validate & Preview", exact: true }).click()
+        await mainPage.getByText("Records in file: 2").waitFor()
+        await mainPage.getByRole("button", { name: "Apply Import", exact: true }).click()
+        await mainPage.getByText("Import completed.").waitFor()
+
+        const incrementalState = await mainPage.evaluate(async () => {
+            const exported = await window.dataset.exportData({ format: "json" })
+            const parsed = JSON.parse(exported.text)
+            return {
+                summary: exported.summary,
+                articleCount: parsed.articles.length,
+                profileCount: parsed.profiles.length,
+                article: parsed.articles.find(item => item.id === "article:incremental"),
+                profile: parsed.profiles.find(item => item.id === "profile:incremental"),
+                citedProfile: parsed.profiles.find(item => item.id === "profile:p3"),
+            }
+        })
+        assert.equal(incrementalState.articleCount, 3)
+        assert.equal(incrementalState.profileCount, 5)
+        assert.equal(incrementalState.summary.records, 25)
+        assert.equal(incrementalState.summary.citations, 4)
+        assert.equal(incrementalState.summary.selfProfiles, 4)
+        assert.deepEqual(incrementalState.article.profiles, ["profile:incremental"])
+        assert.equal(incrementalState.article.primaryProfile, "profile:incremental")
+        assert.deepEqual(
+            [...incrementalState.article.entityTags].sort(),
+            ["entity:orphan", "object:transformer"],
+        )
+        assert.deepEqual(
+            incrementalState.article.contributions,
+            ["contribution:sparse-attention-8k"],
+        )
+        assert.deepEqual(incrementalState.profile.signatures, ["signature:alice@example"])
+        assert.deepEqual(incrementalState.profile.citations, ["profile:p3"])
+        assert.ok(incrementalState.citedProfile, "the existing cited profile should still exist")
+
+        // Replace the library through the UI using a small closed dataset.
+        const replacement = {
+            format: "kotomiref.dataset",
+            formatVersion: "2.0",
+            stateVersion: INITIAL_STATE_VERSION,
+            domains: [
+                { id: "domain:new", kind: "domain", level: "main", name: "New Domain" },
+            ],
+            entities: [
+                { id: "object:new", kind: "object", name: "New Object" },
+            ],
+            profiles: [
+                { id: "profile:new", kind: "profile", title: "New Profile" },
+            ],
+            articles: [
+                {
+                    id: "article:new",
+                    kind: "article",
+                    title: "New Article",
+                    primaryProfile: "profile:new",
+                    profiles: ["profile:new"],
+                },
+            ],
+        }
+
+        await mainPage.getByRole("tab", { name: "Import", exact: true }).click()
+        await mainPage.getByLabel("Dataset content (JSON or YAML)").fill(JSON.stringify(replacement))
+        await mainPage.getByRole("button", { name: "Replace", exact: true }).click()
+        await mainPage.getByRole("button", { name: "Validate & Preview", exact: true }).click()
+        await mainPage.getByText("Records in file: 4").waitFor()
+        await mainPage.getByRole("button", { name: "Apply Import", exact: true }).click()
+
+        const replaceDialog = mainPage.getByRole("dialog")
+        await replaceDialog.getByText("Replace current library?").waitFor()
+        await replaceDialog.getByRole("button", { name: "Replace and Import", exact: true }).click()
+        await mainPage.getByText("Import completed.").waitFor()
+
+        const finalState = await mainPage.evaluate(async () => {
+            const articles = await window.article.getAll()
+            const profiles = await window.profile.getAll()
+            const exported = await window.dataset.exportData({ format: "json" })
+            return {
+                articleCount: articles.length,
+                profileCount: profiles.length,
+                summary: exported.summary,
+                text: exported.text,
+            }
+        })
+
+        assert.equal(finalState.articleCount, 1)
+        assert.equal(finalState.profileCount, 1)
+        assert.equal(finalState.summary.records, 4)
+        assert.match(finalState.text, /"id": "article:new"/)
+        assert.doesNotMatch(finalState.text, /article:sparse-attention/)
+
+        await close()
+
+        assert.equal(
+            queryOne(dbPath, "SELECT COUNT(*) AS count FROM dataset_identity").count,
+            3,
+            "the replacement dataset should retain identity mappings for domain, entity and article",
+        )
+    })
+
+    console.log("E2E 7/7: let the AI Ingest agent read the library and draft a human-reviewed import")
+    const provider = await startMockProvider()
+    try {
+        await withTempWorkspace(async ({ userDataDir, dbPath, launch, close }) => {
+            const app = await launch()
+            const mainPage = await initializeFreshApp(app)
+
+            // Seed the library with the validated sample so profile:p3 and
+            // object:transformer exist for the agent to reference.
+            const seed = await mainPage.evaluate(async () => {
+                const sample = await window.dataset.getSample()
+                if (!sample.success) return { ok: false, error: sample.error }
+                const imported = await window.dataset.importData({
+                    content: sample.json,
+                    mode: "merge",
+                })
+                return {
+                    ok: imported.ok,
+                    error: imported.ok ? null : imported.errors,
+                }
+            })
+            assert.equal(seed.ok, true, JSON.stringify(seed))
+
+            // Configure the OpenAI-compatible provider through the Settings UI.
+            await mainPage.getByRole("tab", { name: "Settings", exact: true }).click()
+            await mainPage.getByRole("heading", { name: "Settings" }).waitFor()
+            await mainPage.getByLabel(/Base URL/).fill(provider.baseUrl)
+            await mainPage.getByLabel(/^Model/).fill("mock-model")
+            await mainPage.getByLabel(/API Key/).fill("test-key")
+            await mainPage.getByRole("button", { name: "Save LLM Settings", exact: true }).click()
+            await mainPage.getByText(/LLM configuration saved|kept in memory for this session only/).waitFor()
+            await mainPage.getByRole("button", { name: "Test Saved Connection", exact: true }).click()
+            await mainPage.getByText(/Provider reachable/).waitFor()
+
+            const modelsRequest = provider.requests.find(request => request.path === "/v1/models")
+            assert.ok(modelsRequest, "Test Saved Connection should call /v1/models")
+            assert.equal(modelsRequest.headers.authorization, "Bearer test-key")
+
+            await mainPage.getByRole("tab", { name: "Import/Export", exact: true }).click()
+            await mainPage.getByRole("heading", { name: "Import / Export" }).waitFor()
+            await mainPage.getByRole("tab", { name: "AI Ingest", exact: true }).click()
+            await mainPage.getByRole("heading", { name: "AI Ingest agent" }).waitFor()
+            await mainPage.getByText("Model: mock-model").waitFor()
+
+            await mainPage.getByLabel(/Task for the agent/).fill(
+                "Add a follow-up paper that cites the existing work profile:p3 and tags object:transformer.",
+            )
+            await mainPage.getByLabel(/Source material \(optional\)/).fill(
+                "Abstract: a follow-up study on sparse attention and long-context modeling.",
+            )
+            await mainPage.getByRole("button", { name: "Run AI Agent", exact: true }).click()
+
+            // The mock delays the third chat response. The invalid-submit tool
+            // result should appear in the live trace before the candidate does.
+            await mainPage.getByText(/Invalid dataset/).first().waitFor({ timeout: 30000 })
+            const candidateVisibleEarly = await mainPage
+                .getByRole("heading", { name: "Candidate dataset" })
+                .isVisible()
+                .catch(() => false)
+            assert.equal(
+                candidateVisibleEarly,
+                false,
+                "live progress should be visible before the final candidate",
+            )
+
+            await mainPage.getByRole("heading", { name: "Candidate dataset" }).waitFor({ timeout: 30000 })
+            await mainPage.getByText(/Candidate dataset ready/).waitFor()
+
+            const chatRequests = provider.requests.filter(request =>
+                request.path === "/v1/chat/completions",
+            )
+            assert.equal(chatRequests.length, 3, "the scripted agent should need three model rounds")
+            assert.ok(chatRequests.every(request => request.headers.authorization === "Bearer test-key"))
+            assert.ok(chatRequests.every(request => request.body.model === "mock-model"))
+            assert.ok(chatRequests[0].body.messages.some(message =>
+                message.role === "user" && String(message.content).includes("follow-up paper"),
+            ))
+            const catalogToolMessage = chatRequests[1].body.messages.find(message =>
+                message.role === "tool" && message.tool_call_id === "call_inspect",
+            )
+            assert.ok(catalogToolMessage, "the second round should receive the catalog tool result")
+            const catalogResult = JSON.parse(catalogToolMessage.content)
+            assert.equal(catalogResult.ok, true)
+            assert.equal(catalogResult.counts.profiles, 4)
+            const invalidFeedback = chatRequests[2].body.messages.find(message =>
+                message.role === "tool" && message.tool_call_id === "call_submit_bad",
+            )
+            assert.ok(invalidFeedback, "the third round should receive the invalid submit result")
+            assert.match(invalidFeedback.content, /does not match any record|profile:missing/)
+
+            const editor = mainPage.getByLabel(/Candidate dataset \(editable JSON\)/)
+            const candidateText = await editor.inputValue()
+            const candidate = JSON.parse(candidateText)
+            const candidateArticle = candidate.articles.find(item => item.id === "article:ai-followup")
+            assert.ok(candidateArticle, "the candidate should contain the new article")
+            assert.deepEqual(candidateArticle.profiles, ["profile:ai-followup"])
+            assert.deepEqual(candidateArticle.entityTags, ["object:transformer"])
+            assert.deepEqual(
+                candidate.profiles.find(item => item.id === "profile:ai-followup").citations,
+                ["profile:p3"],
+            )
+
+            // The in-memory draft should survive leaving and re-entering the page.
+            await mainPage.getByRole("tab", { name: "Settings", exact: true }).click()
+            await mainPage.getByRole("heading", { name: "Settings" }).waitFor()
+            await mainPage.getByRole("tab", { name: "Import/Export", exact: true }).click()
+            await mainPage.getByRole("heading", { name: "Import / Export" }).waitFor()
+            await mainPage.getByRole("tab", { name: "AI Ingest", exact: true }).click()
+            await mainPage.getByRole("heading", { name: "AI Ingest agent" }).waitFor()
+            const restoredEditor = mainPage.getByLabel(/Candidate dataset \(editable JSON\)/)
+            await restoredEditor.waitFor()
+            const restoredCandidate = JSON.parse(await restoredEditor.inputValue())
+            const restoredArticle = restoredCandidate.articles.find(item => item.id === "article:ai-followup")
+            assert.ok(restoredArticle, "the candidate draft should be restored after navigation")
+
+            // Simulate the human review step: change the title, then send the
+            // edited candidate to the Import tab (still no automatic write).
+            restoredArticle.title = "AI Follow-up (human edited)"
+            const editedText = JSON.stringify(restoredCandidate, null, 2)
+            await restoredEditor.fill(editedText)
+            await mainPage.getByRole("button", { name: "Send to Import", exact: true }).click()
+            await mainPage.getByRole("heading", { name: "Import a dataset" }).waitFor()
+            const importEditor = mainPage.getByLabel("Dataset content (JSON or YAML)")
+            await mainPage.waitForFunction(
+                (element) => element
+                    && element.value.includes("AI Follow-up (human edited)")
+                    && element.value.includes("profile:ai-followup"),
+                await importEditor.elementHandle(),
+            )
+
+            await mainPage.getByRole("button", { name: "Validate & Preview", exact: true }).click()
+            await mainPage.getByText("Records in file: 2").waitFor()
+            await mainPage.getByText(/Dataset is valid/).waitFor()
+            await mainPage.getByRole("button", { name: "Apply Import", exact: true }).click()
+            await mainPage.getByText("Import completed.").waitFor()
+
+            const finalState = await mainPage.evaluate(async () => {
+                const exported = await window.dataset.exportData({ format: "json" })
+                const data = JSON.parse(exported.text)
+                return {
+                    article: data.articles.find(item => item.id === "article:ai-followup"),
+                    profile: data.profiles.find(item => item.id === "profile:ai-followup"),
+                    summary: exported.summary,
+                }
+            })
+            assert.equal(finalState.article.title, "AI Follow-up (human edited)")
+            assert.deepEqual(finalState.article.profiles, ["profile:ai-followup"])
+            assert.deepEqual(finalState.article.entityTags, ["object:transformer"])
+            assert.deepEqual(finalState.profile.citations, ["profile:p3"])
+
+            await close()
+        })
+    } finally {
+        await provider.close()
+    }
+
+    console.log("Electron E2E passed")
+}
+
+main().catch((error) => {
+    console.error(error)
+    process.exitCode = 1
+})

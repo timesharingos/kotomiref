@@ -1,4 +1,5 @@
 const sha256 = require("js-sha256").sha256
+const { randomUUID } = require("crypto")
 class ToDb{
     toDb(){return null}
     fromDb(obj){throw new TypeError("not implemented")}
@@ -244,7 +245,11 @@ class AttributeInstance extends ToDb{
         super()
         this.#typeid = typeid
         this.#value = value
-        this.#attrid = `attr_${sha256(`${this.#typeid}_${Date.now()}`)}`
+        // Attribute ids must be unique even when several attributes are created
+        // within the same millisecond (for example bulk migrations or multi-
+        // signature writes). The semantic identity lives in the value/type; the
+        // attribute row itself is an instance identity.
+        this.#attrid = `attr_${sha256(`${this.#typeid}_${randomUUID()}`)}`
     }
 
     get type(){return this.#typeid}

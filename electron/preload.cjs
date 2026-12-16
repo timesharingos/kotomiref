@@ -24,6 +24,7 @@ contextBridge.exposeInMainWorld(
 contextBridge.exposeInMainWorld(
     'data',
     {
+        getStateVersion: () => ipcRenderer.invoke("data:getStateVersion"),
         backup: (targetDir, includeConfig) => ipcRenderer.invoke("data:backup", targetDir, includeConfig),
         restore: (sourceDir, includeConfig) => ipcRenderer.invoke("data:restore", sourceDir, includeConfig),
         reset: (includeConfig) => ipcRenderer.invoke("data:reset", includeConfig),
@@ -35,6 +36,10 @@ contextBridge.exposeInMainWorld(
     'electron',
     {
         readFile: (filePath) => ipcRenderer.invoke("electron:readFile", filePath),
+        readTextFile: (filePath) => ipcRenderer.invoke("electron:readTextFile", filePath),
+        selectDatasetFile: () => ipcRenderer.invoke("electron:selectDatasetFile"),
+        saveDatasetFile: (options) => ipcRenderer.invoke("electron:saveDatasetFile", options),
+        copyText: (text) => ipcRenderer.invoke("electron:copyText", text),
         selectFile: () => ipcRenderer.invoke("electron:selectFile")
     }
 )
@@ -130,5 +135,57 @@ contextBridge.exposeInMainWorld(
         entityImprovementPath: (entityId) => ipcRenderer.invoke("search:entityImprovementPath", entityId),
         problemDefinitionsAndSolutions: (problemId) => ipcRenderer.invoke("search:problemDefinitionsAndSolutions", problemId),
         oneHopNeighbors: (nodeId) => ipcRenderer.invoke("search:oneHopNeighbors", nodeId)
+    }
+)
+
+contextBridge.exposeInMainWorld(
+    'profile',
+    {
+        getAll: () => ipcRenderer.invoke("profile:getAll")
+    }
+)
+
+contextBridge.exposeInMainWorld(
+    'citation',
+    {
+        getStats: () => ipcRenderer.invoke("citation:getStats")
+    }
+)
+
+contextBridge.exposeInMainWorld(
+    'dataset',
+    {
+        exportData: (options) => ipcRenderer.invoke("dataset:export", options),
+        preview: (options) => ipcRenderer.invoke("dataset:preview", options),
+        importData: (options) => ipcRenderer.invoke("dataset:import", options),
+        getSample: () => ipcRenderer.invoke("dataset:getSample"),
+        getCatalog: () => ipcRenderer.invoke("dataset:getCatalog")
+    }
+)
+
+let llmProgressListener = null
+contextBridge.exposeInMainWorld(
+    'llm',
+    {
+        getConfig: () => ipcRenderer.invoke("llm:getConfig"),
+        saveConfig: (config) => ipcRenderer.invoke("llm:saveConfig", config),
+        testConnection: () => ipcRenderer.invoke("llm:testConnection"),
+        chooseSourceFile: () => ipcRenderer.invoke("llm:chooseSourceFile"),
+        run: (options) => ipcRenderer.invoke("llm:run", options),
+        cancel: (runId) => ipcRenderer.invoke("llm:cancel", runId),
+        onProgress: (callback) => {
+            if (typeof callback !== "function") return
+            if (llmProgressListener) {
+                ipcRenderer.removeListener("llm:progress", llmProgressListener)
+            }
+            llmProgressListener = (_event, payload) => callback(payload)
+            ipcRenderer.on("llm:progress", llmProgressListener)
+        },
+        offProgress: () => {
+            if (llmProgressListener) {
+                ipcRenderer.removeListener("llm:progress", llmProgressListener)
+                llmProgressListener = null
+            }
+        }
     }
 )

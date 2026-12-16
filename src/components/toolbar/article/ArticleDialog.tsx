@@ -16,7 +16,9 @@ import {
   StepLabel,
   Paper,
   CircularProgress,
-  IconButton
+  IconButton,
+  MenuItem,
+  Alert
 } from '@mui/material'
 import CloudUploadIcon from '@mui/icons-material/CloudUpload'
 import NavigateNextIcon from '@mui/icons-material/NavigateNext'
@@ -80,11 +82,12 @@ interface Signature {
   authorId: string
   affiliationId: string
   name: string
-  sigNo: number
+  order: number
 }
 
 interface Reference {
   id?: string
+  profileId?: string
   refNo: number
   refIndex: string
   refTitle: string
@@ -98,6 +101,12 @@ interface Reference {
   refAbs: string
   refUrl?: string
   signatures: Signature[]
+  citations?: Reference[]
+}
+
+interface ProfileItem extends Reference {
+  articleIds?: string[]
+  articleTitles?: string[]
 }
 
 interface EntityType {
@@ -166,7 +175,7 @@ interface ArticleDialogProps {
   onSave: (data: ArticleData) => void
 }
 
-const steps = ['Basic Info & Upload', 'References', 'Entity Tags', 'Contributions', 'Preview & Confirm']
+const steps = ['Basic Info & Upload', 'Profiles', 'Citations', 'Entity Tags', 'Contributions', 'Preview & Confirm']
 
 const ArticleDialog = ({ open, mode, article, onClose, onSave }: ArticleDialogProps) => {
   const [activeStep, setActiveStep] = useState(0)
@@ -199,6 +208,21 @@ const ArticleDialog = ({ open, mode, article, onClose, onSave }: ArticleDialogPr
   })
 
   const [allEntities, setAllEntities] = useState<EntityType[]>([])
+  const [allProfiles, setAllProfiles] = useState<ProfileItem[]>([])
+  const [selectedCitationRefNo, setSelectedCitationRefNo] = useState<number | null>(null)
+  const [showExternalCitationForm, setShowExternalCitationForm] = useState(false)
+  const getSelectedCitationRefNo = () => {
+    if (
+      selectedCitationRefNo !== null
+      && formData.references.some(ref => ref.refNo === selectedCitationRefNo)
+    ) {
+      return selectedCitationRefNo
+    }
+    const fallback = formData.references.find(
+      ref => ref.refNo === formData.artPrimaryRefEntry
+    ) || formData.references[0]
+    return fallback ? fallback.refNo : null
+  }
   const [mainDomains, setMainDomains] = useState<MainDomain[]>([])
   const [subDomains, setSubDomains] = useState<SubDomain[]>([])
   const [filePreview, setFilePreview] = useState<string | null>(null)
@@ -234,16 +258,18 @@ const ArticleDialog = ({ open, mode, article, onClose, onSave }: ArticleDialogPr
       setAllEntities(entitiesResult)
 
       // Load authors and affiliations for signature management
-      const [authorsResult, affiliationsResult, mainDomainsResult, subDomainsResult] = await Promise.all([
+      const [authorsResult, affiliationsResult, mainDomainsResult, subDomainsResult, profilesResult] = await Promise.all([
         window.author.getAll(),
         window.affiliation.getAll(),
         window.domain.getAllMain(),
-        window.domain.getAllSub()
+        window.domain.getAllSub(),
+        window.profile.getAll()
       ])
       setAuthors(authorsResult)
       setAffiliations(affiliationsResult)
       setMainDomains(mainDomainsResult)
       setSubDomains(subDomainsResult)
+      setAllProfiles(profilesResult as ProfileItem[])
     } catch (e) {
       console.error('Failed to load data:', e)
     }
@@ -396,7 +422,7 @@ const ArticleDialog = ({ open, mode, article, onClose, onSave }: ArticleDialogPr
         id: article.id,
         artTitle: article.artTitle || '',
         artPath: article.artPath || '',
-        artPrimaryRefEntry: article.artPrimaryRefEntry || null,
+        artPrimaryRefEntry: article.artPrimaryRefEntry ?? null,
         file: null,
         references: article.references || [],
         entityTags: convertedEntityTags, // Use converted Real Entity IDs
@@ -428,7 +454,7 @@ const ArticleDialog = ({ open, mode, article, onClose, onSave }: ArticleDialogPr
   // Load detailed entity information for preview step
   useEffect(() => {
     const loadDetailedEntities = async () => {
-      if (activeStep !== 4 || formData.contributions.length === 0) {
+      if (activeStep !== 5 || formData.contributions.length === 0) {
         return
       }
 
@@ -623,27 +649,51 @@ const ArticleDialog = ({ open, mode, article, onClose, onSave }: ArticleDialogPr
       return
     }
 
-    // Set default title to article title if not provided
-    const refTitle = currentReference.refTitle.trim() || formData.artTitle
+    const isCitation = activeStep === 2
 
-    // Add reference to list
-    const newReference = {
-      ...currentReference,
-      refNo: formData.references.length,
-      refStartPage: startPage,
-      refTitle: refTitle
+    if (isCitation) {
+      const targetRefNo = getSelectedCitationRefNo()
+      if (targetRefNo === null) {
+        toast.error('Please select a profile whose citation list you are editing')
+        return
+      }
+
+      const citation = {
+        ...currentReference,
+        refNo: 0,
+        refStartPage: startPage,
+        refTitle: currentReference.refTitle.trim() || 'Untitled reference'
+      }
+      delete citation.citations
+
+      setFormData(prev => ({
+        ...prev,
+        references: prev.references.map(ref =>
+          ref.refNo === targetRefNo
+            ? { ...ref, citations: [...(ref.citations || []), citation] }
+            : ref
+        )
+      }))
+    } else {
+      // Stay compatible with the old form behavior: the title defaults to
+      // the article title for an article's own profile.
+      const refTitle = currentReference.refTitle.trim() || formData.artTitle
+      const newReference = {
+        ...currentReference,
+        refNo: formData.references.length,
+        refStartPage: startPage,
+        refTitle: refTitle,
+        citations: []
+      }
+      const updatedReferences = [...formData.references, newReference]
+      const updatedPrimary = updatedReferences.length === 1 ? 0 : formData.artPrimaryRefEntry
+
+      setFormData({
+        ...formData,
+        references: updatedReferences,
+        artPrimaryRefEntry: updatedPrimary
+      })
     }
-
-    const updatedReferences = [...formData.references, newReference]
-
-    // Auto-set primary if this is the first reference
-    const updatedPrimary = updatedReferences.length === 1 ? 0 : formData.artPrimaryRefEntry
-
-    setFormData({
-      ...formData,
-      references: updatedReferences,
-      artPrimaryRefEntry: updatedPrimary
-    })
 
     // Reset current reference
     setCurrentReference({
@@ -661,7 +711,7 @@ const ArticleDialog = ({ open, mode, article, onClose, onSave }: ArticleDialogPr
       signatures: []
     })
 
-    toast.success('Reference added successfully')
+    toast.success(isCitation ? 'Citation added successfully' : 'Profile added successfully')
   }
 
   const handleRemoveReference = (refNo: number) => {
@@ -686,6 +736,70 @@ const ArticleDialog = ({ open, mode, article, onClose, onSave }: ArticleDialogPr
       references: updatedReferences,
       artPrimaryRefEntry: updatedPrimary
     })
+    setSelectedCitationRefNo(null)
+  }
+
+  const handleAddExistingCitation = (profile: ProfileItem) => {
+    const targetRefNo = getSelectedCitationRefNo()
+    if (targetRefNo === null) {
+      toast.error('Please select a profile whose citation list you are editing')
+      return
+    }
+
+    setFormData(prev => {
+      const target = prev.references.find(ref => ref.refNo === targetRefNo)
+      if (!target) return prev
+      const existing = target.citations || []
+      const alreadyCited = existing.some(citation =>
+        (profile.id && citation.id === profile.id)
+        || (profile.profileId && citation.profileId === profile.profileId)
+      )
+      if (alreadyCited) {
+        toast.info('This profile is already in the citation list')
+        return prev
+      }
+
+      const citation: Reference = {
+        id: profile.id,
+        profileId: profile.profileId,
+        refNo: profile.refNo,
+        refIndex: profile.refIndex,
+        refTitle: profile.refTitle,
+        refYear: profile.refYear,
+        refPublication: profile.refPublication,
+        refVolume: profile.refVolume,
+        refIssue: profile.refIssue,
+        refStartPage: profile.refStartPage,
+        refEndPage: profile.refEndPage,
+        refDoi: profile.refDoi,
+        refAbs: profile.refAbs,
+        signatures: profile.signatures || []
+      }
+
+      return {
+        ...prev,
+        references: prev.references.map(ref =>
+          ref.refNo === targetRefNo
+            ? { ...ref, citations: [...existing, citation] }
+            : ref
+        )
+      }
+    })
+    toast.success('Citation added successfully')
+  }
+
+  const handleRemoveCitation = (refNo: number, citationIndex: number) => {
+    setFormData(prev => ({
+      ...prev,
+      references: prev.references.map(ref =>
+        ref.refNo === refNo
+          ? {
+            ...ref,
+            citations: (ref.citations || []).filter((_, index) => index !== citationIndex)
+          }
+          : ref
+      )
+    }))
   }
 
   // Signature management functions
@@ -1004,9 +1118,9 @@ const ArticleDialog = ({ open, mode, article, onClose, onSave }: ArticleDialogPr
     }
 
     if (activeStep === 1) {
-      // Validate references: at least one reference is required
+      // Validate profiles: at least one profile is required
       if (formData.references.length === 0) {
-        toast.error('At least one reference is required')
+        toast.error('At least one profile is required')
         return
       }
     }
@@ -1494,153 +1608,11 @@ const ArticleDialog = ({ open, mode, article, onClose, onSave }: ArticleDialogPr
     )
   }
 
-  // Step 2: References
-  const renderReferencesStep = () => {
+  const renderReferenceForm = (title: string, submitLabel: string) => {
     return (
-      <Box sx={{ display: 'flex', flexDirection: 'column', gap: 3 }}>
-        <Box>
-          <Typography variant="h6" gutterBottom>
-            References
-          </Typography>
-          <Typography variant="body2" color="text.secondary">
-            Add references cited in this article. At least one reference is required.
-          </Typography>
-        </Box>
-
-        {/* Added References List */}
-        {formData.references.length > 0 && (
-          <Paper sx={{ p: 2 }}>
-            <Typography variant="subtitle2" gutterBottom>
-              Added References ({formData.references.length})
-            </Typography>
-            <Box sx={{ display: 'flex', flexDirection: 'column', gap: 2, mt: 2 }}>
-              {formData.references.map((ref) => (
-                <Paper
-                  key={ref.refNo}
-                  sx={{
-                    p: 2,
-                    bgcolor: ref.refNo === formData.artPrimaryRefEntry ? '#1976d2' : '#424242',
-                    border: ref.refNo === formData.artPrimaryRefEntry ? '2px solid' : '1px solid',
-                    borderColor: ref.refNo === formData.artPrimaryRefEntry ? '#2196f3' : '#616161',
-                    color: '#ffffff'
-                  }}
-                >
-                  <Box sx={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start' }}>
-                    <Box sx={{ flex: 1 }}>
-                      <Box sx={{ display: 'flex', alignItems: 'center', gap: 1, mb: 1 }}>
-                        <Chip
-                          label={`#${Math.floor(ref.refNo)}`}
-                          size="small"
-                          color={ref.refNo === formData.artPrimaryRefEntry ? 'primary' : 'default'}
-                        />
-                        {ref.refNo === formData.artPrimaryRefEntry && (
-                          <Chip label="Primary" size="small" color="primary" variant="outlined" />
-                        )}
-                        {ref.refIndex && (
-                          <Chip label={ref.refIndex} size="small" variant="outlined" />
-                        )}
-                      </Box>
-
-                      {ref.refTitle && (
-                        <Typography variant="subtitle2" fontWeight="bold" gutterBottom>
-                          {ref.refTitle}
-                        </Typography>
-                      )}
-
-                      <Typography variant="body2" color="text.secondary" gutterBottom>
-                        <strong>Publication:</strong> {ref.refPublication}
-                        {ref.refYear !== null && Math.floor(ref.refYear) !== -1 && ` (${Math.floor(ref.refYear)})`}
-                        {ref.refVolume !== null && Math.floor(ref.refVolume) !== -1 && `, Vol. ${Math.floor(ref.refVolume)}`}
-                        {ref.refIssue !== null && Math.floor(ref.refIssue) !== -1 && `, Issue ${Math.floor(ref.refIssue)}`}
-                        {((ref.refStartPage !== null && Math.floor(ref.refStartPage) !== -1) || (ref.refEndPage !== null && Math.floor(ref.refEndPage) !== -1)) && `, pp. ${ref.refStartPage !== null && Math.floor(ref.refStartPage) !== -1 ? Math.floor(ref.refStartPage) : '?'}-${ref.refEndPage !== null && Math.floor(ref.refEndPage) !== -1 ? Math.floor(ref.refEndPage) : '?'}`}
-                      </Typography>
-
-                      {ref.refDoi && (
-                        <Typography variant="caption" color="text.secondary" display="block">
-                          <strong>DOI:</strong> {ref.refDoi}
-                        </Typography>
-                      )}
-
-                      {ref.refAbs && (
-                        <Typography variant="caption" color="text.secondary" display="block" sx={{ mt: 1 }}>
-                          <strong>Abstract:</strong> {ref.refAbs.substring(0, 150)}
-                          {ref.refAbs.length > 150 && '...'}
-                        </Typography>
-                      )}
-
-                      {/* Signatures Display */}
-                      {ref.signatures && ref.signatures.length > 0 && (
-                        <Box sx={{ mt: 2 }}>
-                          <Typography variant="caption" sx={{ color: '#e0e0e0', fontWeight: 'bold' }} display="block" gutterBottom>
-                            Signatures ({ref.signatures.length}):
-                          </Typography>
-                          <Box sx={{ display: 'flex', flexWrap: 'wrap', gap: 1, mt: 1 }}>
-                            {ref.signatures.map((sig: Signature, index: number) => {
-                              const author = authors.find(a => a.id === sig.authorId)
-                              const affiliation = affiliations.find(a => a.id === sig.affiliationId)
-                              return (
-                                <Box
-                                  key={index}
-                                  sx={{
-                                    display: 'flex',
-                                    alignItems: 'center',
-                                    gap: 0.5,
-                                    bgcolor: 'rgba(255, 255, 255, 0.1)',
-                                    border: '1px solid rgba(255, 255, 255, 0.2)',
-                                    borderRadius: 1,
-                                    px: 1,
-                                    py: 0.5
-                                  }}
-                                >
-                                  <Typography variant="caption" sx={{ color: '#90caf9', fontWeight: 'bold' }}>
-                                    #{index + 1}
-                                  </Typography>
-                                  <Typography variant="caption" sx={{ color: '#ffffff' }}>
-                                    {author?.name || 'Unknown'}
-                                  </Typography>
-                                  <Typography variant="caption" sx={{ color: '#e0e0e0' }}>
-                                    @
-                                  </Typography>
-                                  <Typography variant="caption" sx={{ color: '#ce93d8' }}>
-                                    {affiliation?.name || 'Unknown'}
-                                  </Typography>
-                                </Box>
-                              )
-                            })}
-                          </Box>
-                        </Box>
-                      )}
-                    </Box>
-
-                    <Box sx={{ display: 'flex', gap: 1, ml: 2 }}>
-                      {formData.references.length > 1 && ref.refNo !== formData.artPrimaryRefEntry && (
-                        <Button
-                          size="small"
-                          variant="outlined"
-                          onClick={() => handleSetPrimary(ref.refNo)}
-                        >
-                          Set Primary
-                        </Button>
-                      )}
-                      <Button
-                        size="small"
-                        color="error"
-                        onClick={() => handleRemoveReference(ref.refNo)}
-                      >
-                        Remove
-                      </Button>
-                    </Box>
-                  </Box>
-                </Paper>
-              ))}
-            </Box>
-          </Paper>
-        )}
-
-        {/* Add New Reference Form */}
         <Paper sx={{ p: 3 }}>
           <Typography variant="subtitle2" gutterBottom>
-            Add New Reference
+            {title}
           </Typography>
 
           <Box sx={{ display: 'flex', flexDirection: 'column', gap: 2, mt: 2 }}>
@@ -1652,7 +1624,7 @@ const ArticleDialog = ({ open, mode, article, onClose, onSave }: ArticleDialogPr
                     Signatures (Authors & Affiliations) *
                   </Typography>
                   <Typography variant="caption" color="text.secondary">
-                    Add author-affiliation pairs for this reference. Each signature represents one author from one institution.
+                    Add author-affiliation pairs for this profile or citation. Each signature represents one author from one institution.
                   </Typography>
                 </Box>
                 <Button
@@ -1832,16 +1804,307 @@ const ArticleDialog = ({ open, mode, article, onClose, onSave }: ArticleDialogPr
               onClick={handleAddReference}
               sx={{ alignSelf: 'flex-start', mt: 2 }}
             >
-              Add Reference
+              {submitLabel}
             </Button>
           </Box>
         </Paper>
+    )
+  }
+
+  // Step 2: Profiles
+  const renderProfilesStep = () => {
+    return (
+      <Box sx={{ display: 'flex', flexDirection: 'column', gap: 3 }}>
+        <Box>
+          <Typography variant="h6" gutterBottom>
+            Profiles
+          </Typography>
+          <Typography variant="body2" color="text.secondary">
+            Add the article's own profiles (versions or database records). At least one profile is required; citations are managed on the next step.
+          </Typography>
+        </Box>
+
+        {/* Added Profiles List */}
+        {formData.references.length > 0 && (
+          <Paper sx={{ p: 2 }}>
+            <Typography variant="subtitle2" gutterBottom>
+              Added Profiles ({formData.references.length})
+            </Typography>
+            <Box sx={{ display: 'flex', flexDirection: 'column', gap: 2, mt: 2 }}>
+              {formData.references.map((ref) => (
+                <Paper
+                  key={ref.refNo}
+                  sx={{
+                    p: 2,
+                    bgcolor: ref.refNo === formData.artPrimaryRefEntry ? '#1976d2' : '#424242',
+                    border: ref.refNo === formData.artPrimaryRefEntry ? '2px solid' : '1px solid',
+                    borderColor: ref.refNo === formData.artPrimaryRefEntry ? '#2196f3' : '#616161',
+                    color: '#ffffff'
+                  }}
+                >
+                  <Box sx={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start' }}>
+                    <Box sx={{ flex: 1 }}>
+                      <Box sx={{ display: 'flex', alignItems: 'center', gap: 1, mb: 1 }}>
+                        <Chip
+                          label={`#${Math.floor(ref.refNo)}`}
+                          size="small"
+                          color={ref.refNo === formData.artPrimaryRefEntry ? 'primary' : 'default'}
+                        />
+                        {ref.refNo === formData.artPrimaryRefEntry && (
+                          <Chip label="Primary" size="small" color="primary" variant="outlined" />
+                        )}
+                        <Chip
+                          label={`Citations ${ref.citations?.length || 0}`}
+                          size="small"
+                          variant="outlined"
+                        />
+                        {ref.refIndex && (
+                          <Chip label={ref.refIndex} size="small" variant="outlined" />
+                        )}
+                      </Box>
+
+                      {ref.refTitle && (
+                        <Typography variant="subtitle2" fontWeight="bold" gutterBottom>
+                          {ref.refTitle}
+                        </Typography>
+                      )}
+
+                      <Typography variant="body2" color="text.secondary" gutterBottom>
+                        <strong>Publication:</strong> {ref.refPublication}
+                        {ref.refYear !== null && Math.floor(ref.refYear) !== -1 && ` (${Math.floor(ref.refYear)})`}
+                        {ref.refVolume !== null && Math.floor(ref.refVolume) !== -1 && `, Vol. ${Math.floor(ref.refVolume)}`}
+                        {ref.refIssue !== null && Math.floor(ref.refIssue) !== -1 && `, Issue ${Math.floor(ref.refIssue)}`}
+                        {((ref.refStartPage !== null && Math.floor(ref.refStartPage) !== -1) || (ref.refEndPage !== null && Math.floor(ref.refEndPage) !== -1)) && `, pp. ${ref.refStartPage !== null && Math.floor(ref.refStartPage) !== -1 ? Math.floor(ref.refStartPage) : '?'}-${ref.refEndPage !== null && Math.floor(ref.refEndPage) !== -1 ? Math.floor(ref.refEndPage) : '?'}`}
+                      </Typography>
+
+                      {ref.refDoi && (
+                        <Typography variant="caption" color="text.secondary" display="block">
+                          <strong>DOI:</strong> {ref.refDoi}
+                        </Typography>
+                      )}
+
+                      {ref.refAbs && (
+                        <Typography variant="caption" color="text.secondary" display="block" sx={{ mt: 1 }}>
+                          <strong>Abstract:</strong> {ref.refAbs.substring(0, 150)}
+                          {ref.refAbs.length > 150 && '...'}
+                        </Typography>
+                      )}
+
+                      {/* Signatures Display */}
+                      {ref.signatures && ref.signatures.length > 0 && (
+                        <Box sx={{ mt: 2 }}>
+                          <Typography variant="caption" sx={{ color: '#e0e0e0', fontWeight: 'bold' }} display="block" gutterBottom>
+                            Signatures ({ref.signatures.length}):
+                          </Typography>
+                          <Box sx={{ display: 'flex', flexWrap: 'wrap', gap: 1, mt: 1 }}>
+                            {ref.signatures.map((sig: Signature, index: number) => {
+                              const author = authors.find(a => a.id === sig.authorId)
+                              const affiliation = affiliations.find(a => a.id === sig.affiliationId)
+                              return (
+                                <Box
+                                  key={index}
+                                  sx={{
+                                    display: 'flex',
+                                    alignItems: 'center',
+                                    gap: 0.5,
+                                    bgcolor: 'rgba(255, 255, 255, 0.1)',
+                                    border: '1px solid rgba(255, 255, 255, 0.2)',
+                                    borderRadius: 1,
+                                    px: 1,
+                                    py: 0.5
+                                  }}
+                                >
+                                  <Typography variant="caption" sx={{ color: '#90caf9', fontWeight: 'bold' }}>
+                                    #{index + 1}
+                                  </Typography>
+                                  <Typography variant="caption" sx={{ color: '#ffffff' }}>
+                                    {author?.name || 'Unknown'}
+                                  </Typography>
+                                  <Typography variant="caption" sx={{ color: '#e0e0e0' }}>
+                                    @
+                                  </Typography>
+                                  <Typography variant="caption" sx={{ color: '#ce93d8' }}>
+                                    {affiliation?.name || 'Unknown'}
+                                  </Typography>
+                                </Box>
+                              )
+                            })}
+                          </Box>
+                        </Box>
+                      )}
+                    </Box>
+
+                    <Box sx={{ display: 'flex', gap: 1, ml: 2 }}>
+                      {formData.references.length > 1 && ref.refNo !== formData.artPrimaryRefEntry && (
+                        <Button
+                          size="small"
+                          variant="outlined"
+                          onClick={() => handleSetPrimary(ref.refNo)}
+                        >
+                          Set Primary
+                        </Button>
+                      )}
+                      <Button
+                        size="small"
+                        color="error"
+                        onClick={() => handleRemoveReference(ref.refNo)}
+                      >
+                        Remove
+                      </Button>
+                    </Box>
+                  </Box>
+                </Paper>
+              ))}
+            </Box>
+          </Paper>
+        )}
+
+        {renderReferenceForm('Add New Profile', 'Add Profile')}
 
       </Box>
     )
   }
 
-  // Step 3: Entity Tags
+  // Step 3: Citations
+  const renderCitationsStep = () => {
+    const effectiveSelectedRefNo = getSelectedCitationRefNo()
+    const selectedProfile = formData.references.find(
+      ref => ref.refNo === effectiveSelectedRefNo
+    ) || null
+    const selectedCitations = selectedProfile?.citations || []
+    const currentSelfProfileIds = new Set(
+      formData.references.map(ref => ref.id).filter(Boolean)
+    )
+    const alreadyCitedIds = new Set(
+      selectedCitations.map(citation => citation.id).filter(Boolean)
+    )
+    const citeableProfiles = allProfiles.filter(profile =>
+      profile.id
+      && !currentSelfProfileIds.has(profile.id)
+      && !alreadyCitedIds.has(profile.id)
+    )
+
+    return (
+      <Box sx={{ display: 'flex', flexDirection: 'column', gap: 3 }}>
+        <Box>
+          <Typography variant="h6" gutterBottom>
+            Citations
+          </Typography>
+          <Typography variant="body2" color="text.secondary">
+            Each profile has its own citation list. Cite an existing profile from the library or create an external citation that is not in the library yet.
+          </Typography>
+        </Box>
+
+        {formData.references.length === 0 ? (
+          <Alert severity="info">Add at least one profile before entering citations.</Alert>
+        ) : (
+          <>
+            <TextField
+              select
+              label="Citing Profile"
+              value={effectiveSelectedRefNo === null ? '' : String(effectiveSelectedRefNo)}
+              onChange={(event) => setSelectedCitationRefNo(Number(event.target.value))}
+              helperText="Citations are stored on the selected profile; the article aggregates its profiles later."
+              sx={{ maxWidth: 640 }}
+            >
+              {formData.references.map(ref => (
+                <MenuItem key={ref.refNo} value={String(ref.refNo)}>
+                  {`#${ref.refNo} ${ref.refTitle || 'Untitled profile'}${ref.refNo === formData.artPrimaryRefEntry ? ' (Primary)' : ''}`}
+                </MenuItem>
+              ))}
+            </TextField>
+
+            {selectedProfile && (
+              <>
+                <Box>
+                  <Typography variant="subtitle1" gutterBottom>
+                    Citations of {selectedProfile.refTitle || 'Untitled profile'}
+                  </Typography>
+
+                  {selectedCitations.length === 0 ? (
+                    <Typography variant="body2" color="text.secondary">
+                      No citations recorded for this profile yet.
+                    </Typography>
+                  ) : (
+                    <Box sx={{ display: 'flex', flexDirection: 'column', gap: 1 }}>
+                      {selectedCitations.map((citation, index) => (
+                        <Paper
+                          key={`${citation.id || citation.profileId || citation.refTitle}-${index}`}
+                          sx={{ p: 2, display: 'flex', alignItems: 'flex-start', gap: 2 }}
+                        >
+                          <Box sx={{ flex: 1 }}>
+                            <Typography variant="subtitle2" fontWeight="bold">
+                              {citation.refTitle || 'Untitled reference'}
+                            </Typography>
+                            <Typography variant="caption" color="text.secondary" display="block">
+                              {citation.refPublication || 'Unknown venue'}
+                              {citation.refYear !== null && citation.refYear !== undefined && Math.floor(citation.refYear) !== -1
+                                ? ` (${Math.floor(citation.refYear)})`
+                                : ''}
+                              {citation.refIndex ? ` · ${citation.refIndex}` : ''}
+                            </Typography>
+                            {citation.refDoi && (
+                              <Typography variant="caption" color="text.secondary" display="block">
+                                DOI: {citation.refDoi}
+                              </Typography>
+                            )}
+                            <Typography variant="caption" color="text.secondary" display="block">
+                              Signatures: {citation.signatures?.length || 0}
+                            </Typography>
+                          </Box>
+                          <Button
+                            size="small"
+                            color="error"
+                            onClick={() => handleRemoveCitation(selectedProfile.refNo, index)}
+                          >
+                            Remove
+                          </Button>
+                        </Paper>
+                      ))}
+                    </Box>
+                  )}
+                </Box>
+
+                <Autocomplete
+                  options={citeableProfiles}
+                  getOptionLabel={(option) =>
+                    `${option.refTitle || 'Untitled profile'}${option.refYear !== null && option.refYear !== undefined && Math.floor(option.refYear) !== -1 ? ` (${Math.floor(option.refYear)})` : ''}${option.profileId ? ` · ${option.profileId}` : ''}`
+                  }
+                  value={null}
+                  onChange={(_event, value) => {
+                    if (value) handleAddExistingCitation(value)
+                  }}
+                  renderInput={(params) => (
+                    <TextField
+                      {...params}
+                      label="Cite an Existing Profile"
+                      placeholder="Search by title, year or profile id"
+                    />
+                  )}
+                />
+
+                <Box>
+                  <Button
+                    variant="outlined"
+                    onClick={() => setShowExternalCitationForm(previous => !previous)}
+                  >
+                    {showExternalCitationForm ? 'Hide External Citation Form' : 'Add External Citation'}
+                  </Button>
+                </Box>
+
+                {showExternalCitationForm && renderReferenceForm(
+                  'Add External Citation',
+                  'Add External Citation'
+                )}
+              </>
+            )}
+          </>
+        )}
+      </Box>
+    )
+  }
+
+  // Step 4: Entity Tags
   const renderEntityTagsStep = () => {
     // Convert formData.entityTags (string IDs) to EntityType objects for Autocomplete
     const selectedEntityObjects = formData.entityTags
@@ -2699,10 +2962,10 @@ const ArticleDialog = ({ open, mode, article, onClose, onSave }: ArticleDialogPr
           </Paper>
         )}
 
-        {/* References */}
+        {/* Profiles */}
         <Paper sx={{ p: 2 }}>
           <Typography variant="subtitle1" fontWeight="bold" gutterBottom>
-            References
+            Profiles
           </Typography>
           {formData.references.length > 0 ? (
             <Box sx={{ display: 'flex', flexDirection: 'column', gap: 2 }}>
@@ -2853,7 +3116,7 @@ const ArticleDialog = ({ open, mode, article, onClose, onSave }: ArticleDialogPr
             </Box>
           ) : (
             <Typography variant="body2" color="text.secondary">
-              No references added
+              No profiles added
             </Typography>
           )}
         </Paper>
@@ -3047,10 +3310,11 @@ const ArticleDialog = ({ open, mode, article, onClose, onSave }: ArticleDialogPr
         {/* Step Content */}
         <Box sx={{ mt: 2 }}>
           {activeStep === 0 && renderBasicInfoStep()}
-          {activeStep === 1 && renderReferencesStep()}
-          {activeStep === 2 && renderEntityTagsStep()}
-          {activeStep === 3 && renderContributionsStep()}
-          {activeStep === 4 && renderPreviewStep()}
+          {activeStep === 1 && renderProfilesStep()}
+          {activeStep === 2 && renderCitationsStep()}
+          {activeStep === 3 && renderEntityTagsStep()}
+          {activeStep === 4 && renderContributionsStep()}
+          {activeStep === 5 && renderPreviewStep()}
         </Box>
       </DialogContent>
       <DialogActions>
@@ -3081,8 +3345,6 @@ const ArticleDialog = ({ open, mode, article, onClose, onSave }: ArticleDialogPr
             ? currentReference.signatures[selectedSignatureIndex]
             : null
         }
-        articleName={formData.artTitle}
-        refNo={formData.references.length}
         currentSignatureCount={currentReference.signatures.length}
         authors={authors}
         affiliations={affiliations}
@@ -3179,4 +3441,3 @@ const ArticleDialog = ({ open, mode, article, onClose, onSave }: ArticleDialogPr
 }
 
 export default ArticleDialog
-

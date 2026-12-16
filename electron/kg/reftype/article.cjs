@@ -174,6 +174,32 @@ class AttributeRefAbstract extends kg_interface.Attribute {
     static get instance(){return AttributeRefAbstract.#instance}
 }
 
+class AttributeRefEntryRole extends kg_interface.Attribute {
+    static #first_create = true
+    static #instance = new AttributeRefEntryRole()
+    constructor(){
+        if(!AttributeRefEntryRole.#first_create){
+            throw new TypeError("AttributeRefEntryRole is not constructable, use AttributeRefEntryRole.instance instead.")
+        }
+        AttributeRefEntryRole.#first_create = false
+        super(AttrReq.optional.value, "refEntryRole", primitive.StringType.instance.id)
+    }
+    static get instance(){return AttributeRefEntryRole.#instance}
+}
+
+class AttributeRefProfileId extends kg_interface.Attribute {
+    static #first_create = true
+    static #instance = new AttributeRefProfileId()
+    constructor(){
+        if(!AttributeRefProfileId.#first_create){
+            throw new TypeError("AttributeRefProfileId is not constructable, use AttributeRefProfileId.instance instead.")
+        }
+        AttributeRefProfileId.#first_create = false
+        super(AttrReq.optional.value, "refProfileId", primitive.StringType.instance.id)
+    }
+    static get instance(){return AttributeRefProfileId.#instance}
+}
+
 class Article extends kg_interface.Concept{
     static #first_create = true
     static #instance = new Article()
@@ -199,7 +225,7 @@ class Reference extends kg_interface.Concept{
                 AttributeRefNo.instance.id, AttributeRefIndex.instance.id, AttributeRefTitle.instance.id,
                 AttributeRefPublication.instance.id, AttributeRefYear.instance.id, AttributeRefVolume.instance.id, AttributeRefIssue.instance.id,
                 AttributeRefStartPage.instance.id, AttributeRefEndPage.instance.id, AttributeRefDoi.instance.id,
-                AttributeRefAbstract.instance.id
+                AttributeRefAbstract.instance.id, AttributeRefProfileId.instance.id
             ],
             "reference"
         )
@@ -219,7 +245,12 @@ class ArticleRefEntry extends kg_interface.InstanceRel{
             throw new TypeError("ArticleRefEntry is not constructable, use ArticleRefEntry.instance instead.")
         }
         ArticleRefEntry.#first_create = false
-        super("articleRefEntry", Article.instance.id, Reference.instance.id)
+        super(
+            "articleRefEntry",
+            Article.instance.id,
+            Reference.instance.id,
+            [AttributeRefEntryRole.instance.id]
+        )
     }
     static get instance(){return ArticleRefEntry.#instance}
 }
@@ -262,12 +293,25 @@ class ArticleContrib extends kg_interface.InstanceRel{
     static get instance(){return ArticleContrib.#instance}
 }
 
+class ProfileCitation extends kg_interface.InstanceRel{
+    static #first_create = true
+    static #instance = new ProfileCitation()
+    constructor(){
+        if(!ProfileCitation.#first_create){
+            throw new TypeError("ProfileCitation is not constructable, use ProfileCitation.instance instead.")
+        }
+        ProfileCitation.#first_create = false
+        super("profileCitation", Reference.instance.id, Reference.instance.id)
+    }
+    static get instance(){return ProfileCitation.#instance}
+}
+
 module.exports = {
     AttributeArtTitle, AttributeArtPrimaryRefEntry, AttributeArtPath,
     AttributeRefNo, AttributeRefIndex, AttributeRefTitle,
     AttributeRefPublication, AttributeRefYear, AttributeRefVolume, AttributeRefIssue,
     AttributeRefStartPage, AttributeRefEndPage, AttributeRefDoi,
-    AttributeRefAbstract,
+    AttributeRefAbstract, AttributeRefProfileId, AttributeRefEntryRole,
     Article, Reference,
-    ArticleRefEntry, ArticleContrib, ArticleTag, RefSignature
+    ArticleRefEntry, ArticleContrib, ArticleTag, RefSignature, ProfileCitation
 }

@@ -1,8 +1,9 @@
 const { SqliteDbOps } = require("./dbops.cjs")
 const { SqliteTypeOps, SqliteNodeOps, SqliteRelOps, SqliteTypeRelOps, SqliteAttrOps } = require("./actualops.cjs")
+const { createMetaTable } = require("./stateversion.cjs")
+const { runMigrations, ensureDatasetSidecarTables } = require("./migrations.cjs")
 const { AbastractDb } = require("../interface.cjs")
 const path = require("path")
-const fs = require("fs")
 
 function createTables(db){
     // Type table: stores all Type definitions (Concept, Attribute, TypeRel, InstanceRel, etc.)
@@ -131,12 +132,28 @@ function createTables(db){
     db.prepare(`
         CREATE INDEX IF NOT EXISTS idx_typerel_from_to ON typerel(fromid, toid)
     `).run()
+
+    // Meta table: database-level key/value metadata, including the data model
+    // stateversion stored under the "stateversion" key.
+    createMetaTable(db)
+    ensureDatasetSidecarTables(db)
 }
 
 function init_db(){
     const { app } = require("electron")
-    const db_path = path.join(app.getPath("userData"), "kotomiref.db")
-    const is_new = !fs.existsSync(db_path)
+
+    // Determine database location based on environment. KOTOMIREF_DB_PATH is
+    // an explicit override used by automated tests and portable runs.
+    let db_path
+    if (process.env.KOTOMIREF_DB_PATH) {
+        db_path = path.resolve(process.env.KOTOMIREF_DB_PATH)
+    } else if (app.isPackaged) {
+        // Production: use userData directory
+        db_path = path.join(app.getPath("userData"), "kotomiref.db")
+    } else {
+        // Development: use project root directory
+        db_path = path.join(__dirname, "../../kotomiref.db")
+    }
 
     const db = require("better-sqlite3")(db_path)
 
@@ -144,9 +161,13 @@ function init_db(){
     db.pragma('foreign_keys = ON')
     db.pragma('journal_mode = WAL')
 
-    if(is_new){
-        createTables(db)
-    }
+    // Tables are created idempotently so that an existing database also
+    // receives tables introduced in later versions.
+    createTables(db)
+
+    // Upgrades are driven by stateversion and recorded in the migration
+    // ledger, so legacy/older/equal-version databases all follow one path.
+    runMigrations(db)
 
     return db
 }
@@ -158,5 +179,6 @@ class SqliteDb extends AbastractDb{
 }
 
 module.exports = {
-    SqliteDb
+    SqliteDb,
+    createTables
 }

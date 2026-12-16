@@ -8,6 +8,8 @@ import PeopleIcon from '@mui/icons-material/People'
 import SettingsIcon from '@mui/icons-material/Settings'
 import ArrowForwardIcon from '@mui/icons-material/ArrowForward'
 import MenuBookIcon from '@mui/icons-material/MenuBook'
+import BarChartIcon from '@mui/icons-material/BarChart'
+import ImportExportIcon from '@mui/icons-material/ImportExport'
 
 function IndexPage() {
   const navigate = useNavigate()
@@ -36,6 +38,18 @@ function IndexPage() {
       description: 'Manage authors and affiliations',
       icon: <PeopleIcon sx={{ fontSize: 48, color: 'info.main' }} />,
       path: '/signature'
+    },
+    {
+      title: 'Citations',
+      description: 'Explore profile, signature, article and author citation statistics',
+      icon: <BarChartIcon sx={{ fontSize: 48, color: 'warning.main' }} />,
+      path: '/citations'
+    },
+    {
+      title: 'Import/Export',
+      description: 'Exchange LLM/AI4S datasets or let an AI agent draft an incremental import',
+      icon: <ImportExportIcon sx={{ fontSize: 48, color: 'success.main' }} />,
+      path: '/import-export'
     },
     {
       title: 'Settings',
