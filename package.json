@@ -1,7 +1,7 @@
 {
   "name": "kotomiref",
   "private": true,
-  "version": "0.1.0-rc1",
+  "version": "0.2.0-rc1",
   "type": "module",
   "scripts": {
     "vite": "vite",
@@ -64,6 +64,8 @@
   "main": "electron/main.cjs",
   "homepage": ".",
   "build": {
+    "appId": "com.electron.kotomiref",
+    "artifactName": "x86-win-${productName}.Setup.${version}.${ext}",
     "publish": [
       {
         "provider": "github",
