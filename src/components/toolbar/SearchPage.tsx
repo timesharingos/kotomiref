@@ -19,7 +19,11 @@ import SearchIcon from '@mui/icons-material/Search'
 import AccountTreeIcon from '@mui/icons-material/AccountTree'
 import Layout from '../Layout'
 import { toast } from 'react-toastify'
-import ForceGraph2D from 'react-force-graph-2d'
+import ForceGraph2D, {
+  type ForceGraphMethods,
+  type LinkObject,
+  type NodeObject
+} from 'react-force-graph-2d'
 
 interface SearchNode {
   id: string
@@ -53,6 +57,9 @@ interface ForceGraphLink {
   type: string
 }
 
+type GraphNode = NodeObject<ForceGraphNode>
+type GraphLink = LinkObject<ForceGraphNode, ForceGraphLink>
+
 interface EntityOption {
   id: string
   name: string
@@ -73,7 +80,7 @@ function SearchPage() {
   const [loading, setLoading] = useState(false)
   const [entities, setEntities] = useState<EntityOption[]>([])
   const [loadingEntities, setLoadingEntities] = useState(false)
-  const graphRef = useRef<any>(null)
+  const graphRef = useRef<ForceGraphMethods<GraphNode, GraphLink> | undefined>(undefined)
 
   // Load entities based on search type
 
@@ -371,22 +378,24 @@ function SearchPage() {
               <ForceGraph2D
                 ref={graphRef}
                 graphData={getGraphData()}
-                nodeLabel={(node: any) => `${node.name}\n${node.type}\n${node.description || ''}`}
-                nodeColor={(node: any) => node.color}
+                nodeLabel={(node: GraphNode) => `${node.name}\n${node.type}\n${node.description || ''}`}
+                nodeColor={(node: GraphNode) => node.color}
                 nodeRelSize={6}
                 linkDirectionalArrowLength={6}
                 linkDirectionalArrowRelPos={1}
-                linkLabel={(link: any) => link.type}
+                linkLabel={(link: GraphLink) => link.type}
                 linkColor={() => '#999999'}
                 linkWidth={2}
-                onNodeClick={(node: any) => handleNodeClick(node.id)}
+                onNodeClick={(node: GraphNode) => handleNodeClick(String(node.id ?? ''))}
                 enableNodeDrag={true}
                 enableZoomInteraction={true}
                 enablePanInteraction={true}
                 cooldownTicks={100}
                 onEngineStop={() => graphRef.current?.zoomToFit(400)}
-                nodeCanvasObject={(node: any, ctx: CanvasRenderingContext2D, globalScale: number) => {
+                nodeCanvasObject={(node: GraphNode, ctx: CanvasRenderingContext2D, globalScale: number) => {
                   const label = node.name
+                  const x = node.x ?? 0
+                  const y = node.y ?? 0
                   const fontSize = 12 / globalScale
                   ctx.font = `${fontSize}px Sans-Serif`
                   const textWidth = ctx.measureText(label).width
@@ -395,14 +404,14 @@ function SearchPage() {
                   // Draw node circle
                   ctx.fillStyle = node.color
                   ctx.beginPath()
-                  ctx.arc(node.x, node.y, 5, 0, 2 * Math.PI, false)
+                  ctx.arc(x, y, 5, 0, 2 * Math.PI, false)
                   ctx.fill()
 
                   // Draw label background
                   ctx.fillStyle = 'rgba(255, 255, 255, 0.8)'
                   ctx.fillRect(
-                    node.x - bckgDimensions[0] / 2,
-                    node.y + 8,
+                    x - bckgDimensions[0] / 2,
+                    y + 8,
                     bckgDimensions[0],
                     bckgDimensions[1]
                   )
@@ -411,7 +420,7 @@ function SearchPage() {
                   ctx.textAlign = 'center'
                   ctx.textBaseline = 'middle'
                   ctx.fillStyle = '#000000'
-                  ctx.fillText(label, node.x, node.y + 8 + bckgDimensions[1] / 2)
+                  ctx.fillText(label, x, y + 8 + bckgDimensions[1] / 2)
                 }}
               />
             </Box>
