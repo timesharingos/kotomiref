@@ -171,6 +171,7 @@ declare global {
       initOnly: () => Promise<void>;
     };
     data: {
+      getStateVersion: () => Promise<string | null>;
       backup: (targetDir: string, includeConfig: boolean) => Promise<boolean>;
       restore: (sourceDir: string, includeConfig: boolean) => Promise<boolean>;
       reset: (includeConfig: boolean) => Promise<boolean>;

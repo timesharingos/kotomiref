@@ -1,4 +1,5 @@
 const { DbOps } = require("../interface.cjs")
+const { readStateVersion, writeStateVersion } = require("./stateversion.cjs")
 
 class SqliteDbOps extends DbOps{
     #inTransaction = false
@@ -59,6 +60,14 @@ class SqliteDbOps extends DbOps{
         } catch(e){
             throw new Error(`Failed to backup database to ${filepath}: ${e.message}`)
         }
+    }
+
+    getStateVersion(){
+        return readStateVersion(this.db)
+    }
+
+    setStateVersion(version){
+        writeStateVersion(this.db, version)
     }
 }
 

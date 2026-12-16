@@ -2,12 +2,23 @@ const { ipcMain, dialog, app, BrowserWindow } = require("electron")
 const path = require("path")
 const fs = require("fs")
 const { init_kg } = require("../kg/init.cjs")
+const { invokeDb } = require("../config/default.cjs")
 
 /**
  * Register data management IPC handlers
  * @param {Function} createWindow - Function to create main window
  */
 function registerDataHandlers(createWindow) {
+    // Read the data model state version stored in the database.
+    ipcMain.handle("data:getStateVersion", () => {
+        try {
+            return invokeDb((db) => db ? db.dbops.getStateVersion() : null)
+        } catch (e) {
+            console.error("Failed to get state version:", e)
+            return null
+        }
+    })
+
     // Backup data
     ipcMain.handle("data:backup", async (_ev, targetDir, includeConfig) => {
         try {
@@ -132,4 +143,3 @@ function registerDataHandlers(createWindow) {
 module.exports = {
     registerDataHandlers
 }
-

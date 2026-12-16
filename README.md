@@ -46,3 +46,11 @@ Switch to the *Article*, follow the wizard to adding articles.
 1. Switch to the *Search*, select the *Entity Improvement Path*.
 2. Select one entity to search.
 3. The improvement path of this entity is present.
+
+# Testing
+
+- `npm test` runs the backend Jest tests, including SQLite schema upgrades and the database `stateversion`.
+- `npm run test:e2e` builds the renderer and runs the Electron end-to-end test with Playwright. It launches the app against an isolated temporary `userData` directory and database, so it does not touch your real data.
+- `npm run test:all` runs both suites.
+
+The Electron E2E test needs a display (use `xvfb-run` on Linux) and a `better-sqlite3` build compatible with Electron. For isolated test runs, set `KOTOMIREF_USER_DATA` (Electron userData directory) and `KOTOMIREF_DB_PATH` (SQLite database path).

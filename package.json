@@ -11,7 +11,9 @@
     "dev": "concurrently --kill-others \"wait-on http://localhost:5173 && cross-env NODE_ENV=dev electron .\" \"vite\" ",
     "prod": "npm run build && cross-env NODE_ENV=prod electron .",
     "build-all": "npm run build && electron-builder --win",
-    "test": "jest"
+    "test": "jest --runInBand",
+    "test:e2e": "npm run build && node e2e/stateversion.electron.cjs",
+    "test:all": "npm test && npm run test:e2e"
   },
   "dependencies": {
     "@emotion/react": "^11.14.0",
@@ -52,6 +54,7 @@
     "eslint-plugin-react-refresh": "^0.4.24",
     "globals": "^16.5.0",
     "jest": "^30.2.0",
+    "playwright-core": "^1.66.0",
     "typescript": "~5.9.3",
     "typescript-eslint": "^8.46.4",
     "vite": "^7.2.4",

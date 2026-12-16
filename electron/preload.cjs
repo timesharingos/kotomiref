@@ -24,6 +24,7 @@ contextBridge.exposeInMainWorld(
 contextBridge.exposeInMainWorld(
     'data',
     {
+        getStateVersion: () => ipcRenderer.invoke("data:getStateVersion"),
         backup: (targetDir, includeConfig) => ipcRenderer.invoke("data:backup", targetDir, includeConfig),
         restore: (sourceDir, includeConfig) => ipcRenderer.invoke("data:restore", sourceDir, includeConfig),
         reset: (includeConfig) => ipcRenderer.invoke("data:reset", includeConfig),

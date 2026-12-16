@@ -1,5 +1,12 @@
 const { app, BrowserWindow, Menu } = require("electron")
 const path = require("path")
+
+// Allow automated tests (or portable runs) to isolate Electron's userData
+// directory, which also contains config.json.
+if (process.env.KOTOMIREF_USER_DATA) {
+    app.setPath("userData", path.resolve(process.env.KOTOMIREF_USER_DATA))
+}
+
 const log = require('electron-log');
 log.info('App starting...');
 

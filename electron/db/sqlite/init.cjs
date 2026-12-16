@@ -1,8 +1,8 @@
 const { SqliteDbOps } = require("./dbops.cjs")
 const { SqliteTypeOps, SqliteNodeOps, SqliteRelOps, SqliteTypeRelOps, SqliteAttrOps } = require("./actualops.cjs")
+const { createMetaTable, ensureStateVersion } = require("./stateversion.cjs")
 const { AbastractDb } = require("../interface.cjs")
 const path = require("path")
-const fs = require("fs")
 
 function createTables(db){
     // Type table: stores all Type definitions (Concept, Attribute, TypeRel, InstanceRel, etc.)
@@ -131,14 +131,21 @@ function createTables(db){
     db.prepare(`
         CREATE INDEX IF NOT EXISTS idx_typerel_from_to ON typerel(fromid, toid)
     `).run()
+
+    // Meta table: database-level key/value metadata, including the data model
+    // stateversion stored under the "stateversion" key.
+    createMetaTable(db)
 }
 
 function init_db(){
     const { app } = require("electron")
 
-    // Determine database location based on environment
+    // Determine database location based on environment. KOTOMIREF_DB_PATH is
+    // an explicit override used by automated tests and portable runs.
     let db_path
-    if (app.isPackaged) {
+    if (process.env.KOTOMIREF_DB_PATH) {
+        db_path = path.resolve(process.env.KOTOMIREF_DB_PATH)
+    } else if (app.isPackaged) {
         // Production: use userData directory
         db_path = path.join(app.getPath("userData"), "kotomiref.db")
     } else {
@@ -146,17 +153,18 @@ function init_db(){
         db_path = path.join(__dirname, "../../kotomiref.db")
     }
 
-    const is_new = !fs.existsSync(db_path)
-
     const db = require("better-sqlite3")(db_path)
 
     // Always enable foreign keys and WAL mode
     db.pragma('foreign_keys = ON')
     db.pragma('journal_mode = WAL')
 
-    if(is_new){
-        createTables(db)
-    }
+    // Tables are created idempotently so that an existing database also
+    // receives tables introduced in later versions.
+    createTables(db)
+
+    // Older databases have no stateversion yet; stamp them with the baseline.
+    ensureStateVersion(db)
 
     return db
 }
@@ -168,5 +176,6 @@ class SqliteDb extends AbastractDb{
 }
 
 module.exports = {
-    SqliteDb
+    SqliteDb,
+    createTables
 }
