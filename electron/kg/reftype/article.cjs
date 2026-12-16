@@ -174,6 +174,32 @@ class AttributeRefAbstract extends kg_interface.Attribute {
     static get instance(){return AttributeRefAbstract.#instance}
 }
 
+class AttributeRefRole extends kg_interface.Attribute {
+    static #first_create = true
+    static #instance = new AttributeRefRole()
+    constructor(){
+        if(!AttributeRefRole.#first_create){
+            throw new TypeError("AttributeRefRole is not constructable, use AttributeRefRole.instance instead.")
+        }
+        AttributeRefRole.#first_create = false
+        super(AttrReq.optional.value, "refRole", primitive.StringType.instance.id)
+    }
+    static get instance(){return AttributeRefRole.#instance}
+}
+
+class AttributeRefProfileId extends kg_interface.Attribute {
+    static #first_create = true
+    static #instance = new AttributeRefProfileId()
+    constructor(){
+        if(!AttributeRefProfileId.#first_create){
+            throw new TypeError("AttributeRefProfileId is not constructable, use AttributeRefProfileId.instance instead.")
+        }
+        AttributeRefProfileId.#first_create = false
+        super(AttrReq.optional.value, "refProfileId", primitive.StringType.instance.id)
+    }
+    static get instance(){return AttributeRefProfileId.#instance}
+}
+
 class Article extends kg_interface.Concept{
     static #first_create = true
     static #instance = new Article()
@@ -199,7 +225,7 @@ class Reference extends kg_interface.Concept{
                 AttributeRefNo.instance.id, AttributeRefIndex.instance.id, AttributeRefTitle.instance.id,
                 AttributeRefPublication.instance.id, AttributeRefYear.instance.id, AttributeRefVolume.instance.id, AttributeRefIssue.instance.id,
                 AttributeRefStartPage.instance.id, AttributeRefEndPage.instance.id, AttributeRefDoi.instance.id,
-                AttributeRefAbstract.instance.id
+                AttributeRefAbstract.instance.id, AttributeRefRole.instance.id, AttributeRefProfileId.instance.id
             ],
             "reference"
         )
@@ -267,7 +293,7 @@ module.exports = {
     AttributeRefNo, AttributeRefIndex, AttributeRefTitle,
     AttributeRefPublication, AttributeRefYear, AttributeRefVolume, AttributeRefIssue,
     AttributeRefStartPage, AttributeRefEndPage, AttributeRefDoi,
-    AttributeRefAbstract,
+    AttributeRefAbstract, AttributeRefRole, AttributeRefProfileId,
     Article, Reference,
     ArticleRefEntry, ArticleContrib, ArticleTag, RefSignature
 }

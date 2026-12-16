@@ -36,7 +36,7 @@ interface Signature {
   name: string;
   authorId: string;
   affiliationId: string;
-  sigNo: number;
+  order: number;
 }
 
 interface SignatureData {
@@ -114,6 +114,7 @@ type EntityItemInput = Omit<EntityItem, 'id'> & { id?: string };
 
 interface ReferenceSignature {
   id?: string;
+  name: string;
   authorId: string;
   affiliationId: string;
   order: number;
@@ -121,6 +122,8 @@ interface ReferenceSignature {
 
 interface Reference {
   id?: string;
+  profileId?: string;
+  role: 'self' | 'cited';
   refNo: number;
   refIndex: string;
   refTitle: string;

@@ -54,3 +54,13 @@ Switch to the *Article*, follow the wizard to adding articles.
 - `npm run test:all` runs both suites.
 
 The Electron E2E test needs a display (use `xvfb-run` on Linux) and a `better-sqlite3` build compatible with Electron. For isolated test runs, set `KOTOMIREF_USER_DATA` (Electron userData directory) and `KOTOMIREF_DB_PATH` (SQLite database path).
+
+# Data model migrations
+
+The database stores its data model version in the `meta` table (`stateversion`) and its applied-migration ledger in `schema_migration`. On database open, `electron/db/sqlite/init.cjs` runs `runMigrations()`:
+
+- a missing or older `stateversion` runs all pending migrations up to `0.2.0-20261216`;
+- a database already stamped with the target version but missing a migration ledger entry is repaired by running the unrecorded migration;
+- a database newer than the app is rejected.
+
+The `0.2.0-20261216` migration adds Reference profile fields (`refRole`, `refProfileId`) and canonicalizes reusable Signature nodes. Migration code and tests live under `electron/db/sqlite/`.

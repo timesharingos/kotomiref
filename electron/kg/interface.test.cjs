@@ -14,3 +14,9 @@ test('adjType', () => {
     expect(Par.getTypeRel(Par).prototype instanceof kg_interface.TypeRel).toBeTruthy()
     expect(instdir.getTypeRelInstance(kg_interface.InstanceRel) instanceof kg_interface.TypeRel).toBeTruthy()
 })
+
+test('attribute instance ids are unique', () => {
+    const first = new kg_interface.AttributeInstance("type_test", "value")
+    const second = new kg_interface.AttributeInstance("type_test", "value")
+    expect(first.id).not.toBe(second.id)
+})

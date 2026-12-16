@@ -69,11 +69,13 @@ interface Signature {
   authorId: string
   affiliationId: string
   name: string
-  sigNo: number
+  order: number
 }
 
 interface Reference {
   id?: string
+  profileId?: string
+  role: 'self' | 'cited'
   refNo: number
   refIndex: string
   refTitle: string
@@ -413,8 +415,8 @@ const ArticleTab = () => {
             id: sig.id,
             authorId: sig.authorId,
             affiliationId: sig.affiliationId,
-            name: '', // Will be populated by the dialog
-            sigNo: sig.order
+            name: sig.name,
+            order: sig.order
           }))
         }))
 
@@ -835,4 +837,3 @@ const ArticleTab = () => {
 }
 
 export default ArticleTab
-

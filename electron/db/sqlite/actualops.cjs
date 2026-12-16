@@ -243,7 +243,7 @@ class SqliteRelOps extends RelOps{
     }
 
     queryRelsByFromId(reltype, fromid){
-        const stmt = this.db.prepare('SELECT * FROM rel WHERE type = ? AND fromid = ?')
+        const stmt = this.db.prepare('SELECT * FROM rel WHERE type = ? AND fromid = ? ORDER BY rowid')
         const results = stmt.all(reltype, fromid)
         return results.map(result => {
             result.attr = JSON.parse(result.attr)
@@ -257,7 +257,7 @@ class SqliteRelOps extends RelOps{
     }
 
     queryRelsByToId(reltype, toid){
-        const stmt = this.db.prepare('SELECT * FROM rel WHERE type = ? AND toid = ?')
+        const stmt = this.db.prepare('SELECT * FROM rel WHERE type = ? AND toid = ? ORDER BY rowid')
         const results = stmt.all(reltype, toid)
         return results.map(result => {
             result.attr = JSON.parse(result.attr)

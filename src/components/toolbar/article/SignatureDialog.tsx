@@ -1,4 +1,4 @@
-import { useState, useEffect, useRef, useCallback } from 'react'
+import { useState, useEffect, useRef } from 'react'
 import {
   Dialog,
   DialogTitle,
@@ -27,15 +27,13 @@ interface Signature {
   authorId: string
   affiliationId: string
   name: string
-  sigNo: number
+  order: number
 }
 
 interface SignatureDialogProps {
   open: boolean
   mode: 'add' | 'edit'
   signature: Signature | null
-  articleName: string
-  refNo: number
   currentSignatureCount: number
   authors: Author[]
   affiliations: Affiliation[]
@@ -49,8 +47,6 @@ function SignatureDialog({
   open,
   mode,
   signature,
-  articleName,
-  refNo,
   currentSignatureCount,
   authors,
   affiliations,
@@ -64,14 +60,6 @@ function SignatureDialog({
   const [name, setName] = useState('')
   const authorSelectRef = useRef<HTMLInputElement>(null)
 
-  // Generate signature name based on article name, ref number, and signature index
-  const generateSignatureName = useCallback((authId: string | null, affId: string | null) => {
-    const sigIndex = mode === 'add' ? currentSignatureCount + 1 : (signature?.name.split('-').pop() || '1')
-    const authorName = authId ? authors.find(a => a.id === authId)?.name || 'Unknown' : 'Unknown'
-    const affName = affId ? affiliations.find(a => a.id === affId)?.name || 'Unknown' : 'Unknown'
-    return `${articleName}-Ref${refNo}-Sig${sigIndex} (${authorName} @ ${affName})`
-  }, [mode, currentSignatureCount, signature, authors, affiliations, articleName, refNo])
-
   // Initialize state from props
   useEffect(() => {
     if (!open) return
@@ -84,23 +72,12 @@ function SignatureDialog({
       } else {
         setAuthorId(null)
         setAffiliationId(null)
-        setName(generateSignatureName(null, null))
+        setName('')
       }
     }
 
     initializeForm()
-  }, [open, mode, signature, generateSignatureName])
-
-  // Update name when author or affiliation changes in add mode
-  useEffect(() => {
-    if (!open || mode !== 'add') return
-
-    const updateName = async () => {
-      setName(generateSignatureName(authorId, affiliationId))
-    }
-
-    updateName()
-  }, [authorId, affiliationId, open, mode, generateSignatureName])
+  }, [open, mode, signature])
 
   // Focus management
   useEffect(() => {
@@ -122,15 +99,21 @@ function SignatureDialog({
       return
     }
 
-    // Calculate sigNo from the signature name or use existing
-    const sigNo = signature?.sigNo || currentSignatureCount + 1
+    const authorName = authors.find(a => a.id === authorId)?.name || ''
+    const finalName = name.trim() || authorName
+    if (!finalName) {
+      toast.error('Please enter a signature name')
+      return
+    }
+
+    const order = signature?.order ?? currentSignatureCount + 1
 
     onSave({
       id: signature?.id,
-      name: name.trim(),
+      name: finalName,
       authorId,
       affiliationId,
-      sigNo
+      order
     })
   }
 
@@ -146,7 +129,7 @@ function SignatureDialog({
       <DialogContent>
         <Box sx={{ display: 'flex', flexDirection: 'column', gap: 2, mt: 2 }}>
           <Typography variant="body2" color="text.secondary">
-            A signature represents an author affiliated with an institution for this reference.
+            A signature is an author name plus an affiliation. The same author can have multiple signatures across versions or databases.
           </Typography>
 
           {/* Author Selection */}
@@ -164,6 +147,10 @@ function SignatureDialog({
               getOptionLabel={(option) => option.name}
               value={authors.find(a => a.id === authorId) || null}
               onChange={(_event, newValue) => {
+                const previousAuthorName = authors.find(a => a.id === authorId)?.name
+                if (!name.trim() || name === previousAuthorName) {
+                  setName(newValue?.name || '')
+                }
                 setAuthorId(newValue?.id || null)
               }}
               renderInput={(params) => (
@@ -204,16 +191,17 @@ function SignatureDialog({
             />
           </Box>
 
-          {/* Signature Name (Auto-generated, Read-only) */}
+          {/* Signature Name: the name as written on this profile */}
           <Box>
             <Typography variant="subtitle2" sx={{ mb: 1 }}>
-              Signature Name (Auto-generated)
+              Signature Name (as written)
             </Typography>
             <TextField
               fullWidth
               value={name}
-              disabled
-              helperText="Format: ArticleName-RefNo-SigNo (Author @ Affiliation)"
+              onChange={(e) => setName(e.target.value)}
+              required
+              helperText="Keep the author's name as written in this profile; use a different signature when the name or affiliation changes."
             />
           </Box>
         </Box>
@@ -229,4 +217,3 @@ function SignatureDialog({
 }
 
 export default SignatureDialog
-

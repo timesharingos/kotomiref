@@ -16,7 +16,8 @@ import {
   StepLabel,
   Paper,
   CircularProgress,
-  IconButton
+  IconButton,
+  MenuItem
 } from '@mui/material'
 import CloudUploadIcon from '@mui/icons-material/CloudUpload'
 import NavigateNextIcon from '@mui/icons-material/NavigateNext'
@@ -80,11 +81,13 @@ interface Signature {
   authorId: string
   affiliationId: string
   name: string
-  sigNo: number
+  order: number
 }
 
 interface Reference {
   id?: string
+  profileId?: string
+  role: 'self' | 'cited'
   refNo: number
   refIndex: string
   refTitle: string
@@ -184,6 +187,7 @@ const ArticleDialog = ({ open, mode, article, onClose, onSave }: ArticleDialogPr
 
   // Current reference being edited
   const [currentReference, setCurrentReference] = useState<Reference>({
+    role: 'self',
     refNo: 0,
     refIndex: '',
     refTitle: '',
@@ -396,7 +400,7 @@ const ArticleDialog = ({ open, mode, article, onClose, onSave }: ArticleDialogPr
         id: article.id,
         artTitle: article.artTitle || '',
         artPath: article.artPath || '',
-        artPrimaryRefEntry: article.artPrimaryRefEntry || null,
+        artPrimaryRefEntry: article.artPrimaryRefEntry ?? null,
         file: null,
         references: article.references || [],
         entityTags: convertedEntityTags, // Use converted Real Entity IDs
@@ -413,6 +417,10 @@ const ArticleDialog = ({ open, mode, article, onClose, onSave }: ArticleDialogPr
       }
 
       setFormData(initialFormData)
+      setCurrentReference(prev => ({
+        ...prev,
+        role: initialFormData.references.length === 0 ? 'self' : 'cited'
+      }))
       setActiveStep(0)
       setFilePreview(null)
 
@@ -647,6 +655,7 @@ const ArticleDialog = ({ open, mode, article, onClose, onSave }: ArticleDialogPr
 
     // Reset current reference
     setCurrentReference({
+      role: 'cited',
       refNo: 0,
       refIndex: '',
       refTitle: '',
@@ -984,7 +993,10 @@ const ArticleDialog = ({ open, mode, article, onClose, onSave }: ArticleDialogPr
   const handleSetPrimary = (refNo: number) => {
     setFormData({
       ...formData,
-      artPrimaryRefEntry: refNo
+      artPrimaryRefEntry: refNo,
+      references: formData.references.map(ref =>
+        ref.refNo === refNo ? { ...ref, role: 'self' } : ref
+      )
     })
   }
 
@@ -1536,6 +1548,11 @@ const ArticleDialog = ({ open, mode, article, onClose, onSave }: ArticleDialogPr
                         {ref.refNo === formData.artPrimaryRefEntry && (
                           <Chip label="Primary" size="small" color="primary" variant="outlined" />
                         )}
+                        <Chip
+                          label={ref.role === 'self' ? 'Self profile' : 'Cited reference'}
+                          size="small"
+                          variant="outlined"
+                        />
                         {ref.refIndex && (
                           <Chip label={ref.refIndex} size="small" variant="outlined" />
                         )}
@@ -1746,6 +1763,21 @@ const ArticleDialog = ({ open, mode, article, onClose, onSave }: ArticleDialogPr
                 helperText="Optional"
               />
             </Box>
+
+            <TextField
+              select
+              label="Profile Role"
+              value={currentReference.role}
+              onChange={(e) => setCurrentReference({
+                ...currentReference,
+                role: e.target.value as 'self' | 'cited'
+              })}
+              helperText="Self profile is a version of this article; Cited reference is a work cited by this article"
+              sx={{ maxWidth: 320 }}
+            >
+              <MenuItem value="self">Self profile</MenuItem>
+              <MenuItem value="cited">Cited reference</MenuItem>
+            </TextField>
 
             {/* Row 2: Publication and Year */}
             <Box sx={{ display: 'flex', gap: 2 }}>
@@ -3081,8 +3113,6 @@ const ArticleDialog = ({ open, mode, article, onClose, onSave }: ArticleDialogPr
             ? currentReference.signatures[selectedSignatureIndex]
             : null
         }
-        articleName={formData.artTitle}
-        refNo={formData.references.length}
         currentSignatureCount={currentReference.signatures.length}
         authors={authors}
         affiliations={affiliations}
@@ -3179,4 +3209,3 @@ const ArticleDialog = ({ open, mode, article, onClose, onSave }: ArticleDialogPr
 }
 
 export default ArticleDialog
-

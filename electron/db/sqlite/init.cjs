@@ -1,6 +1,7 @@
 const { SqliteDbOps } = require("./dbops.cjs")
 const { SqliteTypeOps, SqliteNodeOps, SqliteRelOps, SqliteTypeRelOps, SqliteAttrOps } = require("./actualops.cjs")
-const { createMetaTable, ensureStateVersion } = require("./stateversion.cjs")
+const { createMetaTable } = require("./stateversion.cjs")
+const { runMigrations } = require("./migrations.cjs")
 const { AbastractDb } = require("../interface.cjs")
 const path = require("path")
 
@@ -163,8 +164,9 @@ function init_db(){
     // receives tables introduced in later versions.
     createTables(db)
 
-    // Older databases have no stateversion yet; stamp them with the baseline.
-    ensureStateVersion(db)
+    // Upgrades are driven by stateversion and recorded in the migration
+    // ledger, so legacy/older/equal-version databases all follow one path.
+    runMigrations(db)
 
     return db
 }

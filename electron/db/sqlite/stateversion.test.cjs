@@ -1,10 +1,10 @@
-const { createTables } = require("./init.cjs")
 const { SqliteDbOps } = require("./dbops.cjs")
 const {
-    INITIAL_STATE_VERSION,
+    CURRENT_STATE_VERSION,
     STATE_VERSION_KEY,
+    compareStateVersions,
     createMetaTable,
-    ensureStateVersion,
+    parseStateVersion,
     readStateVersion,
     writeStateVersion,
 } = require("./stateversion.cjs")
@@ -32,41 +32,22 @@ describe("stateversion", () => {
         db.close()
     })
 
-    test("adds the initial stateversion when none exists", () => {
-        expect(ensureStateVersion(db)).toBe(INITIAL_STATE_VERSION)
-        expect(readStateVersion(db)).toBe(INITIAL_STATE_VERSION)
-    })
-
-    test("creates the meta table for existing databases", () => {
-        db.prepare("CREATE TABLE type (id TEXT PRIMARY KEY)").run()
-        expect(ensureStateVersion(db)).toBe(INITIAL_STATE_VERSION)
-        expect(db.prepare("SELECT COUNT(*) AS count FROM meta WHERE key = ?").get(STATE_VERSION_KEY).count).toBe(1)
-    })
-
-    test("upgrades an existing database without losing its data", () => {
-        db.prepare(`
-            CREATE TABLE type (
-                id TEXT PRIMARY KEY NOT NULL,
-                typeclass TEXT NOT NULL,
-                typename TEXT NOT NULL,
-                supertype TEXT,
-                args TEXT
-            )
-        `).run()
-        db.prepare("INSERT INTO type (id, typeclass, typename, supertype, args) VALUES (?, ?, ?, ?, ?)")
-            .run("type_legacy", "primitive", "string", null, "null")
-
-        createTables(db)
-        expect(ensureStateVersion(db)).toBe(INITIAL_STATE_VERSION)
-        expect(db.prepare("SELECT typename FROM type WHERE id = ?").get("type_legacy").typename).toBe("string")
-        expect(readStateVersion(db)).toBe(INITIAL_STATE_VERSION)
-    })
-
-    test("does not overwrite an existing stateversion", () => {
+    test("creates the meta table", () => {
         createMetaTable(db)
-        writeStateVersion(db, "1.0.0-20990101")
-        expect(ensureStateVersion(db)).toBe("1.0.0-20990101")
-        expect(readStateVersion(db)).toBe("1.0.0-20990101")
+        expect(
+            db.prepare(
+                "SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'meta'",
+            ).get().name,
+        ).toBe("meta")
+    })
+
+    test("writes and reads the stateversion", () => {
+        createMetaTable(db)
+        writeStateVersion(db, CURRENT_STATE_VERSION)
+        expect(readStateVersion(db)).toBe(CURRENT_STATE_VERSION)
+        expect(
+            db.prepare("SELECT value FROM meta WHERE key = ?").get(STATE_VERSION_KEY).value,
+        ).toBe(CURRENT_STATE_VERSION)
     })
 
     test("rejects an empty stateversion", () => {
@@ -81,5 +62,23 @@ describe("stateversion", () => {
         expect(dbops.getStateVersion()).toBeNull()
         dbops.setStateVersion("0.2.0-test")
         expect(dbops.getStateVersion()).toBe("0.2.0-test")
+    })
+
+    test("parses stateversion parts", () => {
+        expect(parseStateVersion("0.2.0-20261216")).toEqual({
+            major: 0,
+            minor: 2,
+            patch: 0,
+            prerelease: "20261216",
+        })
+        expect(parseStateVersion("not-a-version")).toBeNull()
+    })
+
+    test("orders older, equal and newer state versions", () => {
+        expect(compareStateVersions("0.0.0", CURRENT_STATE_VERSION)).toBeLessThan(0)
+        expect(compareStateVersions("0.1.0-rc1", CURRENT_STATE_VERSION)).toBeLessThan(0)
+        expect(compareStateVersions(CURRENT_STATE_VERSION, CURRENT_STATE_VERSION)).toBe(0)
+        expect(compareStateVersions("0.3.0", CURRENT_STATE_VERSION)).toBeGreaterThan(0)
+        expect(compareStateVersions("0.2.0", CURRENT_STATE_VERSION)).toBeGreaterThan(0)
     })
 })

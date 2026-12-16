@@ -24,7 +24,7 @@ interface Signature {
   name: string
   authorId: string
   affiliationId: string
-  sigNo: number
+  order: number
 }
 
 interface Author {
@@ -39,14 +39,10 @@ interface Affiliation {
 
 interface SignatureManagementProps {
   referenceId: string
-  articleName: string
-  refNo: number
 }
 
 function SignatureManagement({
-  referenceId,
-  articleName,
-  refNo
+  referenceId
 }: SignatureManagementProps) {
   const [signatures, setSignatures] = useState<Signature[]>([])
   const [authors, setAuthors] = useState<Author[]>([])
@@ -249,8 +245,6 @@ function SignatureManagement({
         open={dialogOpen}
         mode={dialogMode}
         signature={selectedSignature}
-        articleName={articleName}
-        refNo={refNo}
         currentSignatureCount={signatures.length}
         authors={authors}
         affiliations={affiliations}
@@ -262,4 +256,3 @@ function SignatureManagement({
 }
 
 export default SignatureManagement
-
