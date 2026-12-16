@@ -9,6 +9,7 @@ const { registerArticleHandlers } = require("./article.cjs")
 const { registerElectronHandlers } = require("./electron.cjs")
 const { registerSearchHandlers } = require("./search.cjs")
 const { registerCitationHandlers } = require("./citation.cjs")
+const { registerDatasetHandlers } = require("./dataset.cjs")
 
 /**
  * Register all IPC handlers
@@ -26,6 +27,7 @@ function registerAllHandlers(createWindow) {
     registerElectronHandlers()
     registerSearchHandlers()
     registerCitationHandlers()
+    registerDatasetHandlers()
 }
 
 module.exports = {

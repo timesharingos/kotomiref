@@ -32,6 +32,38 @@ function ensureMigrationTable(db) {
     `).run()
 }
 
+function ensureDatasetSidecarTables(db) {
+    // Dataset import/export metadata lives outside the primary graph tables,
+    // so normal graph writes are not affected. AI4S provenance and identifiers
+    // are preserved per node, and provenance per relation.
+    db.prepare(`
+        CREATE TABLE IF NOT EXISTS node_meta (
+            node_id TEXT PRIMARY KEY NOT NULL,
+            provenance TEXT,
+            identifiers TEXT,
+            extensions TEXT,
+            FOREIGN KEY(node_id) REFERENCES node(id) ON DELETE CASCADE
+        )
+    `).run()
+    db.prepare(`
+        CREATE TABLE IF NOT EXISTS rel_meta (
+            rel_id TEXT PRIMARY KEY NOT NULL,
+            provenance TEXT,
+            FOREIGN KEY(rel_id) REFERENCES rel(id) ON DELETE CASCADE
+        )
+    `).run()
+    db.prepare(`
+        CREATE TABLE IF NOT EXISTS dataset_identity (
+            kind TEXT NOT NULL,
+            record_id TEXT NOT NULL,
+            node_id TEXT NOT NULL,
+            PRIMARY KEY (kind, record_id),
+            UNIQUE (kind, node_id),
+            FOREIGN KEY(node_id) REFERENCES node(id) ON DELETE CASCADE
+        )
+    `).run()
+}
+
 function upsertType(db, typeInstance) {
     const type = typeInstance.toDb()
     db.prepare(`
@@ -461,6 +493,10 @@ function migrateTo_0_2_0_20261216WithCitations(db) {
     migrateProfileCitations(db)
 }
 
+function migrateDatasetSidecar(db) {
+    ensureDatasetSidecarTables(db)
+}
+
 const MIGRATIONS = [
     {
         id: "0.2.0-20261216.profile-signature-model",
@@ -481,6 +517,14 @@ const MIGRATIONS = [
         id: "0.2.0-20261216.profile-citations",
         version: CURRENT_STATE_VERSION,
         up: migrateTo_0_2_0_20261216WithCitations,
+    },
+    {
+        // Sidecar tables for the LLM/AI4S dataset format. They keep
+        // provenance, identifiers, extensions and import identity mappings
+        // outside the primary graph tables.
+        id: "0.2.0-20261216.dataset-sidecar",
+        version: CURRENT_STATE_VERSION,
+        up: migrateDatasetSidecar,
     },
 ]
 
@@ -546,4 +590,5 @@ module.exports = {
     runMigrations,
     migrateTo_0_2_0_20261216,
     ensureMigrationTable,
+    ensureDatasetSidecarTables,
 }

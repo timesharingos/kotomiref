@@ -161,7 +161,7 @@ async function withTempWorkspace(run) {
 async function main() {
     assert.ok(fs.existsSync(DIST_INDEX), "dist/index.html is missing; run npm run build before the E2E test")
 
-    console.log("E2E 1/5: add stateversion to a legacy database and display it in the renderer")
+    console.log("E2E 1/6: add stateversion to a legacy database and display it in the renderer")
     await withTempWorkspace(async ({ userDataDir, dbPath, launch, close }) => {
         seedConfig(userDataDir)
         seedLegacyDatabase(dbPath)
@@ -206,7 +206,7 @@ async function main() {
         await close()
     })
 
-    console.log("E2E 2/5: rerun a migration when the target stateversion has no ledger entry")
+    console.log("E2E 2/6: rerun a migration when the target stateversion has no ledger entry")
     await withTempWorkspace(async ({ userDataDir, dbPath, launch, close }) => {
         seedConfig(userDataDir)
         seedExistingStateVersion(dbPath, INITIAL_STATE_VERSION)
@@ -233,7 +233,7 @@ async function main() {
         await close()
     })
 
-    console.log("E2E 3/5: initialize a fresh database from the configuration page")
+    console.log("E2E 3/6: initialize a fresh database from the configuration page")
     await withTempWorkspace(async ({ userDataDir, dbPath, launch, close }) => {
         // No config.json and no database: the app must show initial setup.
         const app = await launch()
@@ -263,7 +263,7 @@ async function main() {
         await close()
     })
 
-    console.log("E2E 4/5: record per-profile citations, reuse profiles and aggregate citation stats")
+    console.log("E2E 4/6: record per-profile citations, reuse profiles and aggregate citation stats")
     await withTempWorkspace(async ({ dbPath, launch, close }) => {
         const app = await launch()
         const mainPage = await initializeFreshApp(app)
@@ -410,6 +410,18 @@ async function main() {
             "the removed external citation profile should be cleaned up when it is orphaned",
         )
 
+        // Dataset export must understand data created through the normal UI APIs.
+        const apiExport = await mainPage.evaluate(async () => {
+            return window.dataset.exportData({ format: "json" })
+        })
+        assert.equal(apiExport.success, true)
+        assert.equal(apiExport.summary.articles, 2)
+        assert.equal(apiExport.summary.profiles, 3)
+        assert.equal(apiExport.summary.signatures, 3)
+        assert.equal(apiExport.summary.citations, 2)
+        assert.match(apiExport.text, /"format": "kotomiref\.dataset"/)
+        assert.match(apiExport.text, /Citing Article Profile 1/)
+
         await mainPage.evaluate(() => {
             window.location.hash = "#/citations"
         })
@@ -439,7 +451,7 @@ async function main() {
         )
     })
 
-    console.log("E2E 5/5: edit per-profile citations in the article dialog and reuse an existing profile")
+    console.log("E2E 5/6: edit per-profile citations in the article dialog and reuse an existing profile")
     await withTempWorkspace(async ({ dbPath, launch, close }) => {
         const app = await launch()
         const mainPage = await initializeFreshApp(app)
@@ -579,7 +591,207 @@ async function main() {
         )
     })
 
-    console.log("Electron stateversion E2E passed")
+    console.log("E2E 6/6: export and import datasets through the Import/Export tab")
+    await withTempWorkspace(async ({ dbPath, launch, close }) => {
+        const app = await launch()
+        const mainPage = await initializeFreshApp(app)
+
+        await mainPage.getByRole("tab", { name: "Import/Export" }).click()
+        await mainPage.getByRole("heading", { name: "Import / Export" }).waitFor()
+        await mainPage.getByText("Library export").waitFor()
+        await mainPage.getByText("0 records", { exact: true }).waitFor()
+
+        // Load the built-in example through the guide tab, then import it.
+        await mainPage.getByRole("tab", { name: "Format & LLM", exact: true }).click()
+        await mainPage.getByText("Format essentials").waitFor()
+        await mainPage.getByRole("button", { name: "Use in Import", exact: true }).click()
+        await mainPage.getByRole("heading", { name: "Import a dataset" }).waitFor()
+
+        const importEditor = mainPage.getByLabel("Dataset content (JSON or YAML)")
+        await importEditor.waitFor()
+        await mainPage.waitForFunction(
+            (element) => element && element.value.includes("kotomiref.dataset"),
+            await importEditor.elementHandle(),
+        )
+
+        await mainPage.getByRole("button", { name: "Validate & Preview", exact: true }).click()
+        await mainPage.getByText(/Dataset is valid/).waitFor()
+        await mainPage.getByText("Records in file: 23").waitFor()
+
+        await mainPage.getByRole("button", { name: "Apply Import", exact: true }).click()
+        await mainPage.getByText("Import completed.").waitFor()
+
+        const firstImport = await mainPage.evaluate(async () => {
+            const articles = await window.article.getAll()
+            const profiles = await window.profile.getAll()
+            const stats = await window.citation.getStats()
+            const exportedJson = await window.dataset.exportData({ format: "json" })
+            const exportedYaml = await window.dataset.exportData({ format: "yaml" })
+            return {
+                articleCount: articles.length,
+                profileCount: profiles.length,
+                stats,
+                exportedJson,
+                exportedYaml,
+            }
+        })
+
+        assert.equal(firstImport.articleCount, 2)
+        assert.equal(firstImport.profileCount, 4)
+        assert.equal(firstImport.stats.articles.length, 2)
+        assert.equal(firstImport.stats.profiles.length, 4)
+        assert.equal(firstImport.exportedJson.summary.records, 23)
+        assert.equal(firstImport.exportedJson.summary.citations, 3)
+        assert.equal(firstImport.exportedJson.summary.selfProfiles, 3)
+        assert.match(firstImport.exportedJson.text, /"review": "draft"/)
+        assert.match(firstImport.exportedJson.text, /"provenance"/)
+        assert.match(firstImport.exportedYaml.text, /kotomiref\.dataset/)
+        assert.match(firstImport.exportedYaml.text, /provenance/)
+
+        await mainPage.getByRole("tab", { name: "Export", exact: true }).click()
+        await mainPage.getByText("Library export").waitFor()
+        await mainPage.getByText("23 records", { exact: true }).waitFor()
+        await mainPage.getByRole("button", { name: "YAML", exact: true }).click()
+        await mainPage.getByText("YAML preview").waitFor()
+        const yamlPreview = await mainPage.locator("pre").first().innerText()
+        assert.match(yamlPreview, /format: kotomiref\.dataset/)
+        assert.match(yamlPreview, /provenance:/)
+
+        // Incremental merge: cite existing profiles/signatures/entities without repeating them.
+        await mainPage.getByRole("tab", { name: "Format & LLM", exact: true }).click()
+        await mainPage.getByText("Existing library catalog").waitFor()
+        await mainPage.getByText("4 profiles", { exact: true }).waitFor()
+
+        const incremental = {
+            format: "kotomiref.dataset",
+            formatVersion: "2.0",
+            stateVersion: INITIAL_STATE_VERSION,
+            articles: [
+                {
+                    id: "article:incremental",
+                    kind: "article",
+                    title: "Incremental Follow-up",
+                    primaryProfile: "profile:incremental",
+                    profiles: ["profile:incremental"],
+                    entityTags: ["object:transformer", "entity:orphan"],
+                    contributions: ["contribution:sparse-attention-8k"],
+                },
+            ],
+            profiles: [
+                {
+                    id: "profile:incremental",
+                    kind: "profile",
+                    title: "Incremental Follow-up",
+                    year: 2026,
+                    signatures: ["signature:alice@example"],
+                    citations: ["profile:p3"],
+                },
+            ],
+        }
+
+        await mainPage.getByRole("tab", { name: "Import", exact: true }).click()
+        await mainPage.getByLabel("Dataset content (JSON or YAML)").fill(JSON.stringify(incremental))
+        await mainPage.getByRole("button", { name: "Validate & Preview", exact: true }).click()
+        await mainPage.getByText("Records in file: 2").waitFor()
+        await mainPage.getByRole("button", { name: "Apply Import", exact: true }).click()
+        await mainPage.getByText("Import completed.").waitFor()
+
+        const incrementalState = await mainPage.evaluate(async () => {
+            const exported = await window.dataset.exportData({ format: "json" })
+            const parsed = JSON.parse(exported.text)
+            return {
+                summary: exported.summary,
+                articleCount: parsed.articles.length,
+                profileCount: parsed.profiles.length,
+                article: parsed.articles.find(item => item.id === "article:incremental"),
+                profile: parsed.profiles.find(item => item.id === "profile:incremental"),
+                citedProfile: parsed.profiles.find(item => item.id === "profile:p3"),
+            }
+        })
+        assert.equal(incrementalState.articleCount, 3)
+        assert.equal(incrementalState.profileCount, 5)
+        assert.equal(incrementalState.summary.records, 25)
+        assert.equal(incrementalState.summary.citations, 4)
+        assert.equal(incrementalState.summary.selfProfiles, 4)
+        assert.deepEqual(incrementalState.article.profiles, ["profile:incremental"])
+        assert.equal(incrementalState.article.primaryProfile, "profile:incremental")
+        assert.deepEqual(
+            [...incrementalState.article.entityTags].sort(),
+            ["entity:orphan", "object:transformer"],
+        )
+        assert.deepEqual(
+            incrementalState.article.contributions,
+            ["contribution:sparse-attention-8k"],
+        )
+        assert.deepEqual(incrementalState.profile.signatures, ["signature:alice@example"])
+        assert.deepEqual(incrementalState.profile.citations, ["profile:p3"])
+        assert.ok(incrementalState.citedProfile, "the existing cited profile should still exist")
+
+        // Replace the library through the UI using a small closed dataset.
+        const replacement = {
+            format: "kotomiref.dataset",
+            formatVersion: "2.0",
+            stateVersion: INITIAL_STATE_VERSION,
+            domains: [
+                { id: "domain:new", kind: "domain", level: "main", name: "New Domain" },
+            ],
+            entities: [
+                { id: "object:new", kind: "object", name: "New Object" },
+            ],
+            profiles: [
+                { id: "profile:new", kind: "profile", title: "New Profile" },
+            ],
+            articles: [
+                {
+                    id: "article:new",
+                    kind: "article",
+                    title: "New Article",
+                    primaryProfile: "profile:new",
+                    profiles: ["profile:new"],
+                },
+            ],
+        }
+
+        await mainPage.getByRole("tab", { name: "Import", exact: true }).click()
+        await mainPage.getByLabel("Dataset content (JSON or YAML)").fill(JSON.stringify(replacement))
+        await mainPage.getByRole("button", { name: "Replace", exact: true }).click()
+        await mainPage.getByRole("button", { name: "Validate & Preview", exact: true }).click()
+        await mainPage.getByText("Records in file: 4").waitFor()
+        await mainPage.getByRole("button", { name: "Apply Import", exact: true }).click()
+
+        const replaceDialog = mainPage.getByRole("dialog")
+        await replaceDialog.getByText("Replace current library?").waitFor()
+        await replaceDialog.getByRole("button", { name: "Replace and Import", exact: true }).click()
+        await mainPage.getByText("Import completed.").waitFor()
+
+        const finalState = await mainPage.evaluate(async () => {
+            const articles = await window.article.getAll()
+            const profiles = await window.profile.getAll()
+            const exported = await window.dataset.exportData({ format: "json" })
+            return {
+                articleCount: articles.length,
+                profileCount: profiles.length,
+                summary: exported.summary,
+                text: exported.text,
+            }
+        })
+
+        assert.equal(finalState.articleCount, 1)
+        assert.equal(finalState.profileCount, 1)
+        assert.equal(finalState.summary.records, 4)
+        assert.match(finalState.text, /"id": "article:new"/)
+        assert.doesNotMatch(finalState.text, /article:sparse-attention/)
+
+        await close()
+
+        assert.equal(
+            queryOne(dbPath, "SELECT COUNT(*) AS count FROM dataset_identity").count,
+            3,
+            "the replacement dataset should retain identity mappings for domain, entity and article",
+        )
+    })
+
+    console.log("Electron E2E passed")
 }
 
 main().catch((error) => {

@@ -36,6 +36,10 @@ contextBridge.exposeInMainWorld(
     'electron',
     {
         readFile: (filePath) => ipcRenderer.invoke("electron:readFile", filePath),
+        readTextFile: (filePath) => ipcRenderer.invoke("electron:readTextFile", filePath),
+        selectDatasetFile: () => ipcRenderer.invoke("electron:selectDatasetFile"),
+        saveDatasetFile: (options) => ipcRenderer.invoke("electron:saveDatasetFile", options),
+        copyText: (text) => ipcRenderer.invoke("electron:copyText", text),
         selectFile: () => ipcRenderer.invoke("electron:selectFile")
     }
 )
@@ -145,5 +149,16 @@ contextBridge.exposeInMainWorld(
     'citation',
     {
         getStats: () => ipcRenderer.invoke("citation:getStats")
+    }
+)
+
+contextBridge.exposeInMainWorld(
+    'dataset',
+    {
+        exportData: (options) => ipcRenderer.invoke("dataset:export", options),
+        preview: (options) => ipcRenderer.invoke("dataset:preview", options),
+        importData: (options) => ipcRenderer.invoke("dataset:import", options),
+        getSample: () => ipcRenderer.invoke("dataset:getSample"),
+        getCatalog: () => ipcRenderer.invoke("dataset:getCatalog")
     }
 )

@@ -857,6 +857,7 @@ module.exports = {
     registerArticleHandlers,
     queryAttributeByType,
     getRelationAttributeValue,
+    buildReferenceAttributeInstances,
     getReferencePayload,
     getProfileCitations,
     getArticleSelfProfiles,

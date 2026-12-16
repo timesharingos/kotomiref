@@ -9,6 +9,7 @@ import SettingsIcon from '@mui/icons-material/Settings'
 import ArrowForwardIcon from '@mui/icons-material/ArrowForward'
 import MenuBookIcon from '@mui/icons-material/MenuBook'
 import BarChartIcon from '@mui/icons-material/BarChart'
+import ImportExportIcon from '@mui/icons-material/ImportExport'
 
 function IndexPage() {
   const navigate = useNavigate()
@@ -43,6 +44,12 @@ function IndexPage() {
       description: 'Explore profile, signature, article and author citation statistics',
       icon: <BarChartIcon sx={{ fontSize: 48, color: 'warning.main' }} />,
       path: '/citations'
+    },
+    {
+      title: 'Import/Export',
+      description: 'Exchange LLM/AI4S datasets as JSON or YAML',
+      icon: <ImportExportIcon sx={{ fontSize: 48, color: 'success.main' }} />,
+      path: '/import-export'
     },
     {
       title: 'Settings',

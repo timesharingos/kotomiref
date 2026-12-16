@@ -186,6 +186,112 @@ interface CitationStats {
   authors: CitationStatsAuthor[];
 }
 
+interface DatasetErrorItem {
+  path: string;
+  message: string;
+}
+
+interface DatasetSectionCount {
+  total: number;
+  created: number;
+  updated: number;
+}
+
+interface DatasetSummary {
+  mode: 'merge' | 'replace';
+  input: {
+    domains: number;
+    entities: number;
+    authors: number;
+    affiliations: number;
+    signatures: number;
+    articles: number;
+    profiles: number;
+    citations: number;
+    selfProfiles: number;
+    records: number;
+  };
+  sections: Record<string, DatasetSectionCount>;
+  records: {
+    total: number;
+    created: number;
+    updated: number;
+  };
+  current: {
+    nodes: number;
+    relations: number;
+  };
+  after: {
+    nodes: number;
+    relations: number;
+  };
+}
+
+interface DatasetEnvelope {
+  format: string;
+  formatVersion: string;
+  stateVersion: string;
+  id?: string | null;
+  createdAt?: string | null;
+  producer?: Record<string, string> | null;
+  description?: string | null;
+}
+
+interface DatasetPreviewResult {
+  ok: boolean;
+  mode?: 'merge' | 'replace';
+  detectedFormat?: 'json' | 'yaml';
+  envelope?: DatasetEnvelope;
+  summary?: DatasetSummary;
+  warnings?: DatasetErrorItem[];
+  errors?: DatasetErrorItem[];
+}
+
+interface DatasetExportSummary {
+  domains: number;
+  entities: number;
+  authors: number;
+  affiliations: number;
+  signatures: number;
+  articles: number;
+  profiles: number;
+  citations: number;
+  selfProfiles: number;
+  records: number;
+}
+
+interface DatasetExportResult {
+  success: boolean;
+  format?: 'json' | 'yaml';
+  text?: string;
+  summary?: DatasetExportSummary;
+  stateVersion?: string;
+  error?: string;
+}
+
+interface DatasetSampleResult {
+  success: boolean;
+  json?: string;
+  yaml?: string;
+  error?: string;
+}
+
+interface DatasetCatalogResult {
+  success: boolean;
+  text?: string;
+  counts?: {
+    domains: number;
+    entities: number;
+    authors: number;
+    affiliations: number;
+    signatures: number;
+    articles: number;
+    profiles: number;
+  };
+  stateVersion?: string;
+  error?: string;
+}
+
 interface Article {
   id: string;
   artTitle: string;
@@ -230,6 +336,14 @@ declare global {
     };
     electron: {
       readFile: (filePath: string) => Promise<Buffer>;
+      readTextFile: (filePath: string) => Promise<string>;
+      selectDatasetFile: () => Promise<string | null>;
+      saveDatasetFile: (options: {
+        content: string;
+        defaultFileName?: string;
+        format?: 'json' | 'yaml';
+      }) => Promise<{ success: boolean; path?: string; canceled?: boolean; error?: string }>;
+      copyText: (text: string) => Promise<{ success: boolean; error?: string }>;
       selectFile: () => Promise<string | null>;
     };
     affiliation: {
@@ -303,6 +417,21 @@ declare global {
     };
     citation: {
       getStats: () => Promise<CitationStats>;
+    };
+    dataset: {
+      exportData: (options?: { format?: 'json' | 'yaml' }) => Promise<DatasetExportResult>;
+      preview: (options: {
+        content: string;
+        mode?: 'merge' | 'replace';
+        sourceFile?: string | null;
+      }) => Promise<DatasetPreviewResult>;
+      importData: (options: {
+        content: string;
+        mode?: 'merge' | 'replace';
+        sourceFile?: string | null;
+      }) => Promise<DatasetPreviewResult>;
+      getSample: () => Promise<DatasetSampleResult>;
+      getCatalog: () => Promise<DatasetCatalogResult>;
     };
   }
 }

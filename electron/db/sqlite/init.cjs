@@ -1,7 +1,7 @@
 const { SqliteDbOps } = require("./dbops.cjs")
 const { SqliteTypeOps, SqliteNodeOps, SqliteRelOps, SqliteTypeRelOps, SqliteAttrOps } = require("./actualops.cjs")
 const { createMetaTable } = require("./stateversion.cjs")
-const { runMigrations } = require("./migrations.cjs")
+const { runMigrations, ensureDatasetSidecarTables } = require("./migrations.cjs")
 const { AbastractDb } = require("../interface.cjs")
 const path = require("path")
 
@@ -136,6 +136,7 @@ function createTables(db){
     // Meta table: database-level key/value metadata, including the data model
     // stateversion stored under the "stateversion" key.
     createMetaTable(db)
+    ensureDatasetSidecarTables(db)
 }
 
 function init_db(){

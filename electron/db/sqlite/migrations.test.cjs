@@ -463,6 +463,24 @@ describe("stateversion migrations", () => {
         expect(runMigrations(db)).toBe(CURRENT_STATE_VERSION)
     })
 
+    test("records the dataset sidecar migration and creates its tables", () => {
+        createLegacyDatabase(db)
+        runMigrations(db)
+
+        const appliedIds = db.prepare(`SELECT id FROM ${MIGRATION_TABLE}`).all()
+            .map(row => row.id)
+        expect(appliedIds).toContain("0.2.0-20261216.dataset-sidecar")
+
+        const tables = db.prepare(
+            "SELECT name FROM sqlite_master WHERE type = 'table'",
+        ).all().map(row => row.name)
+        expect(tables).toEqual(expect.arrayContaining([
+            "node_meta",
+            "rel_meta",
+            "dataset_identity",
+        ]))
+    })
+
     test("rejects a database newer than the supported stateversion", () => {
         createTables(db)
         writeStateVersion(db, "0.3.0")
