@@ -133,3 +133,17 @@ contextBridge.exposeInMainWorld(
         oneHopNeighbors: (nodeId) => ipcRenderer.invoke("search:oneHopNeighbors", nodeId)
     }
 )
+
+contextBridge.exposeInMainWorld(
+    'profile',
+    {
+        getAll: () => ipcRenderer.invoke("profile:getAll")
+    }
+)
+
+contextBridge.exposeInMainWorld(
+    'citation',
+    {
+        getStats: () => ipcRenderer.invoke("citation:getStats")
+    }
+)

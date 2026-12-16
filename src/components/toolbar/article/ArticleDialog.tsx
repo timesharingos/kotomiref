@@ -17,7 +17,8 @@ import {
   Paper,
   CircularProgress,
   IconButton,
-  MenuItem
+  MenuItem,
+  Alert
 } from '@mui/material'
 import CloudUploadIcon from '@mui/icons-material/CloudUpload'
 import NavigateNextIcon from '@mui/icons-material/NavigateNext'
@@ -87,7 +88,6 @@ interface Signature {
 interface Reference {
   id?: string
   profileId?: string
-  role: 'self' | 'cited'
   refNo: number
   refIndex: string
   refTitle: string
@@ -101,6 +101,12 @@ interface Reference {
   refAbs: string
   refUrl?: string
   signatures: Signature[]
+  citations?: Reference[]
+}
+
+interface ProfileItem extends Reference {
+  articleIds?: string[]
+  articleTitles?: string[]
 }
 
 interface EntityType {
@@ -169,7 +175,7 @@ interface ArticleDialogProps {
   onSave: (data: ArticleData) => void
 }
 
-const steps = ['Basic Info & Upload', 'References', 'Entity Tags', 'Contributions', 'Preview & Confirm']
+const steps = ['Basic Info & Upload', 'Profiles', 'Citations', 'Entity Tags', 'Contributions', 'Preview & Confirm']
 
 const ArticleDialog = ({ open, mode, article, onClose, onSave }: ArticleDialogProps) => {
   const [activeStep, setActiveStep] = useState(0)
@@ -187,7 +193,6 @@ const ArticleDialog = ({ open, mode, article, onClose, onSave }: ArticleDialogPr
 
   // Current reference being edited
   const [currentReference, setCurrentReference] = useState<Reference>({
-    role: 'self',
     refNo: 0,
     refIndex: '',
     refTitle: '',
@@ -203,6 +208,21 @@ const ArticleDialog = ({ open, mode, article, onClose, onSave }: ArticleDialogPr
   })
 
   const [allEntities, setAllEntities] = useState<EntityType[]>([])
+  const [allProfiles, setAllProfiles] = useState<ProfileItem[]>([])
+  const [selectedCitationRefNo, setSelectedCitationRefNo] = useState<number | null>(null)
+  const [showExternalCitationForm, setShowExternalCitationForm] = useState(false)
+  const getSelectedCitationRefNo = () => {
+    if (
+      selectedCitationRefNo !== null
+      && formData.references.some(ref => ref.refNo === selectedCitationRefNo)
+    ) {
+      return selectedCitationRefNo
+    }
+    const fallback = formData.references.find(
+      ref => ref.refNo === formData.artPrimaryRefEntry
+    ) || formData.references[0]
+    return fallback ? fallback.refNo : null
+  }
   const [mainDomains, setMainDomains] = useState<MainDomain[]>([])
   const [subDomains, setSubDomains] = useState<SubDomain[]>([])
   const [filePreview, setFilePreview] = useState<string | null>(null)
@@ -238,16 +258,18 @@ const ArticleDialog = ({ open, mode, article, onClose, onSave }: ArticleDialogPr
       setAllEntities(entitiesResult)
 
       // Load authors and affiliations for signature management
-      const [authorsResult, affiliationsResult, mainDomainsResult, subDomainsResult] = await Promise.all([
+      const [authorsResult, affiliationsResult, mainDomainsResult, subDomainsResult, profilesResult] = await Promise.all([
         window.author.getAll(),
         window.affiliation.getAll(),
         window.domain.getAllMain(),
-        window.domain.getAllSub()
+        window.domain.getAllSub(),
+        window.profile.getAll()
       ])
       setAuthors(authorsResult)
       setAffiliations(affiliationsResult)
       setMainDomains(mainDomainsResult)
       setSubDomains(subDomainsResult)
+      setAllProfiles(profilesResult as ProfileItem[])
     } catch (e) {
       console.error('Failed to load data:', e)
     }
@@ -417,10 +439,6 @@ const ArticleDialog = ({ open, mode, article, onClose, onSave }: ArticleDialogPr
       }
 
       setFormData(initialFormData)
-      setCurrentReference(prev => ({
-        ...prev,
-        role: initialFormData.references.length === 0 ? 'self' : 'cited'
-      }))
       setActiveStep(0)
       setFilePreview(null)
 
@@ -436,7 +454,7 @@ const ArticleDialog = ({ open, mode, article, onClose, onSave }: ArticleDialogPr
   // Load detailed entity information for preview step
   useEffect(() => {
     const loadDetailedEntities = async () => {
-      if (activeStep !== 4 || formData.contributions.length === 0) {
+      if (activeStep !== 5 || formData.contributions.length === 0) {
         return
       }
 
@@ -631,31 +649,54 @@ const ArticleDialog = ({ open, mode, article, onClose, onSave }: ArticleDialogPr
       return
     }
 
-    // Set default title to article title if not provided
-    const refTitle = currentReference.refTitle.trim() || formData.artTitle
+    const isCitation = activeStep === 2
 
-    // Add reference to list
-    const newReference = {
-      ...currentReference,
-      refNo: formData.references.length,
-      refStartPage: startPage,
-      refTitle: refTitle
+    if (isCitation) {
+      const targetRefNo = getSelectedCitationRefNo()
+      if (targetRefNo === null) {
+        toast.error('Please select a profile whose citation list you are editing')
+        return
+      }
+
+      const citation = {
+        ...currentReference,
+        refNo: 0,
+        refStartPage: startPage,
+        refTitle: currentReference.refTitle.trim() || 'Untitled reference'
+      }
+      delete citation.citations
+
+      setFormData(prev => ({
+        ...prev,
+        references: prev.references.map(ref =>
+          ref.refNo === targetRefNo
+            ? { ...ref, citations: [...(ref.citations || []), citation] }
+            : ref
+        )
+      }))
+    } else {
+      // Stay compatible with the old form behavior: the title defaults to
+      // the article title for an article's own profile.
+      const refTitle = currentReference.refTitle.trim() || formData.artTitle
+      const newReference = {
+        ...currentReference,
+        refNo: formData.references.length,
+        refStartPage: startPage,
+        refTitle: refTitle,
+        citations: []
+      }
+      const updatedReferences = [...formData.references, newReference]
+      const updatedPrimary = updatedReferences.length === 1 ? 0 : formData.artPrimaryRefEntry
+
+      setFormData({
+        ...formData,
+        references: updatedReferences,
+        artPrimaryRefEntry: updatedPrimary
+      })
     }
-
-    const updatedReferences = [...formData.references, newReference]
-
-    // Auto-set primary if this is the first reference
-    const updatedPrimary = updatedReferences.length === 1 ? 0 : formData.artPrimaryRefEntry
-
-    setFormData({
-      ...formData,
-      references: updatedReferences,
-      artPrimaryRefEntry: updatedPrimary
-    })
 
     // Reset current reference
     setCurrentReference({
-      role: 'cited',
       refNo: 0,
       refIndex: '',
       refTitle: '',
@@ -670,7 +711,7 @@ const ArticleDialog = ({ open, mode, article, onClose, onSave }: ArticleDialogPr
       signatures: []
     })
 
-    toast.success('Reference added successfully')
+    toast.success(isCitation ? 'Citation added successfully' : 'Profile added successfully')
   }
 
   const handleRemoveReference = (refNo: number) => {
@@ -695,6 +736,70 @@ const ArticleDialog = ({ open, mode, article, onClose, onSave }: ArticleDialogPr
       references: updatedReferences,
       artPrimaryRefEntry: updatedPrimary
     })
+    setSelectedCitationRefNo(null)
+  }
+
+  const handleAddExistingCitation = (profile: ProfileItem) => {
+    const targetRefNo = getSelectedCitationRefNo()
+    if (targetRefNo === null) {
+      toast.error('Please select a profile whose citation list you are editing')
+      return
+    }
+
+    setFormData(prev => {
+      const target = prev.references.find(ref => ref.refNo === targetRefNo)
+      if (!target) return prev
+      const existing = target.citations || []
+      const alreadyCited = existing.some(citation =>
+        (profile.id && citation.id === profile.id)
+        || (profile.profileId && citation.profileId === profile.profileId)
+      )
+      if (alreadyCited) {
+        toast.info('This profile is already in the citation list')
+        return prev
+      }
+
+      const citation: Reference = {
+        id: profile.id,
+        profileId: profile.profileId,
+        refNo: profile.refNo,
+        refIndex: profile.refIndex,
+        refTitle: profile.refTitle,
+        refYear: profile.refYear,
+        refPublication: profile.refPublication,
+        refVolume: profile.refVolume,
+        refIssue: profile.refIssue,
+        refStartPage: profile.refStartPage,
+        refEndPage: profile.refEndPage,
+        refDoi: profile.refDoi,
+        refAbs: profile.refAbs,
+        signatures: profile.signatures || []
+      }
+
+      return {
+        ...prev,
+        references: prev.references.map(ref =>
+          ref.refNo === targetRefNo
+            ? { ...ref, citations: [...existing, citation] }
+            : ref
+        )
+      }
+    })
+    toast.success('Citation added successfully')
+  }
+
+  const handleRemoveCitation = (refNo: number, citationIndex: number) => {
+    setFormData(prev => ({
+      ...prev,
+      references: prev.references.map(ref =>
+        ref.refNo === refNo
+          ? {
+            ...ref,
+            citations: (ref.citations || []).filter((_, index) => index !== citationIndex)
+          }
+          : ref
+      )
+    }))
   }
 
   // Signature management functions
@@ -993,10 +1098,7 @@ const ArticleDialog = ({ open, mode, article, onClose, onSave }: ArticleDialogPr
   const handleSetPrimary = (refNo: number) => {
     setFormData({
       ...formData,
-      artPrimaryRefEntry: refNo,
-      references: formData.references.map(ref =>
-        ref.refNo === refNo ? { ...ref, role: 'self' } : ref
-      )
+      artPrimaryRefEntry: refNo
     })
   }
 
@@ -1016,9 +1118,9 @@ const ArticleDialog = ({ open, mode, article, onClose, onSave }: ArticleDialogPr
     }
 
     if (activeStep === 1) {
-      // Validate references: at least one reference is required
+      // Validate profiles: at least one profile is required
       if (formData.references.length === 0) {
-        toast.error('At least one reference is required')
+        toast.error('At least one profile is required')
         return
       }
     }
@@ -1506,24 +1608,227 @@ const ArticleDialog = ({ open, mode, article, onClose, onSave }: ArticleDialogPr
     )
   }
 
-  // Step 2: References
-  const renderReferencesStep = () => {
+  const renderReferenceForm = (title: string, submitLabel: string) => {
+    return (
+        <Paper sx={{ p: 3 }}>
+          <Typography variant="subtitle2" gutterBottom>
+            {title}
+          </Typography>
+
+          <Box sx={{ display: 'flex', flexDirection: 'column', gap: 2, mt: 2 }}>
+            {/* Signature Management Section - FIRST */}
+            <Box>
+              <Box sx={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', mb: 2 }}>
+                <Box>
+                  <Typography variant="subtitle2" gutterBottom>
+                    Signatures (Authors & Affiliations) *
+                  </Typography>
+                  <Typography variant="caption" color="text.secondary">
+                    Add author-affiliation pairs for this profile or citation. Each signature represents one author from one institution.
+                  </Typography>
+                </Box>
+                <Button
+                  variant="outlined"
+                  size="small"
+                  onClick={handleAddSignature}
+                  startIcon={<CloudUploadIcon />}
+                >
+                  Add Signature
+                </Button>
+              </Box>
+
+              {/* Signatures List */}
+              {currentReference.signatures.length > 0 ? (
+                <Box sx={{ display: 'flex', flexDirection: 'column', gap: 1 }}>
+                  {currentReference.signatures.map((sig: Signature, index: number) => {
+                    const author = authors.find(a => a.id === sig.authorId)
+                    const affiliation = affiliations.find(a => a.id === sig.affiliationId)
+                    return (
+                      <Paper
+                        key={index}
+                        sx={{
+                          p: 2,
+                          bgcolor: '#424242',
+                          border: '1px solid',
+                          borderColor: '#616161',
+                          color: '#ffffff'
+                        }}
+                      >
+                        <Box sx={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                          <Box sx={{ flex: 1 }}>
+                            <Box sx={{ display: 'flex', alignItems: 'center', gap: 1, mb: 1 }}>
+                              <Chip label={`#${index + 1}`} size="small" color="primary" />
+                              <Chip label={author?.name || 'Unknown Author'} size="small" />
+                              <Typography variant="caption" sx={{ color: '#ffffff' }}>@</Typography>
+                              <Chip label={affiliation?.name || 'Unknown Affiliation'} size="small" color="secondary" />
+                            </Box>
+                            <Typography variant="caption" sx={{ color: '#e0e0e0' }}>
+                              {sig.name || `${formData.artTitle}-Ref${currentReference.refNo}-Sig${index + 1}`}
+                            </Typography>
+                          </Box>
+                          <Box sx={{ display: 'flex', gap: 1 }}>
+                            <Button
+                              size="small"
+                              variant="outlined"
+                              sx={{ color: '#ffffff', borderColor: '#ffffff' }}
+                              onClick={() => handleEditSignature(index)}
+                            >
+                              Edit
+                            </Button>
+                            <Button
+                              size="small"
+                              variant="outlined"
+                              color="error"
+                              onClick={() => handleDeleteSignature(index)}
+                            >
+                              Remove
+                            </Button>
+                          </Box>
+                        </Box>
+                      </Paper>
+                    )
+                  })}
+                </Box>
+              ) : (
+                <Paper sx={{ p: 3, textAlign: 'center', bgcolor: '#424242', border: '1px solid #616161' }}>
+                  <Typography variant="body2" sx={{ color: '#e0e0e0' }}>
+                    No signatures added yet. Click "Add Signature" to add author-affiliation pairs.
+                  </Typography>
+                </Paper>
+              )}
+            </Box>
+
+            <Divider sx={{ my: 2 }} />
+
+            {/* Row 1: Index and Title */}
+            <Box sx={{ display: 'flex', gap: 2 }}>
+              <TextField
+                label="Platform Index"
+                placeholder="e.g., arxiv 2501.34521"
+                value={currentReference.refIndex}
+                onChange={(e) => setCurrentReference({ ...currentReference, refIndex: e.target.value })}
+                fullWidth
+                helperText="Optional: Platform-specific identifier"
+              />
+              <TextField
+                label="Title"
+                value={currentReference.refTitle}
+                onChange={(e) => setCurrentReference({ ...currentReference, refTitle: e.target.value })}
+                fullWidth
+                helperText="Optional"
+              />
+            </Box>
+
+            {/* Row 2: Publication and Year */}
+            <Box sx={{ display: 'flex', gap: 2 }}>
+              <TextField
+                label="Publication *"
+                value={currentReference.refPublication}
+                onChange={(e) => setCurrentReference({ ...currentReference, refPublication: e.target.value })}
+                fullWidth
+                required
+                helperText="Required: Journal, conference, etc."
+              />
+              <TextField
+                label="Year"
+                type="number"
+                value={currentReference.refYear || ''}
+                onChange={(e) => setCurrentReference({ ...currentReference, refYear: e.target.value ? parseInt(e.target.value) : null })}
+                sx={{ width: '150px' }}
+                helperText="Optional"
+              />
+            </Box>
+
+            {/* Row 3: Volume, Issue, Pages */}
+            <Box sx={{ display: 'flex', gap: 2 }}>
+              <TextField
+                label="Volume"
+                type="number"
+                value={currentReference.refVolume || ''}
+                onChange={(e) => setCurrentReference({ ...currentReference, refVolume: e.target.value ? parseInt(e.target.value) : null })}
+                sx={{ width: '120px' }}
+                helperText="Optional"
+              />
+              <TextField
+                label="Issue"
+                type="number"
+                value={currentReference.refIssue || ''}
+                onChange={(e) => setCurrentReference({ ...currentReference, refIssue: e.target.value ? parseInt(e.target.value) : null })}
+                sx={{ width: '120px' }}
+                helperText="Optional"
+              />
+              <TextField
+                label="Start Page"
+                type="number"
+                value={currentReference.refStartPage || ''}
+                onChange={(e) => setCurrentReference({ ...currentReference, refStartPage: e.target.value ? parseInt(e.target.value) : null })}
+                sx={{ width: '150px' }}
+                helperText="Optional"
+              />
+              <TextField
+                label="End Page *"
+                type="number"
+                value={currentReference.refEndPage || ''}
+                onChange={(e) => setCurrentReference({ ...currentReference, refEndPage: e.target.value ? parseInt(e.target.value) : null })}
+                sx={{ width: '150px' }}
+                required
+                helperText="Required"
+              />
+            </Box>
+
+            {/* Row 4: DOI */}
+            <TextField
+              label="DOI"
+              placeholder="e.g., 10.1234/example.2024.001"
+              value={currentReference.refDoi}
+              onChange={(e) => setCurrentReference({ ...currentReference, refDoi: e.target.value })}
+              fullWidth
+              helperText="Optional: Digital Object Identifier"
+            />
+
+            {/* Row 5: Abstract */}
+            <TextField
+              label="Abstract *"
+              value={currentReference.refAbs}
+              onChange={(e) => setCurrentReference({ ...currentReference, refAbs: e.target.value })}
+              fullWidth
+              multiline
+              rows={4}
+              required
+              helperText="Required: Brief summary of the reference"
+            />
+
+            {/* Add Button */}
+            <Button
+              variant="contained"
+              onClick={handleAddReference}
+              sx={{ alignSelf: 'flex-start', mt: 2 }}
+            >
+              {submitLabel}
+            </Button>
+          </Box>
+        </Paper>
+    )
+  }
+
+  // Step 2: Profiles
+  const renderProfilesStep = () => {
     return (
       <Box sx={{ display: 'flex', flexDirection: 'column', gap: 3 }}>
         <Box>
           <Typography variant="h6" gutterBottom>
-            References
+            Profiles
           </Typography>
           <Typography variant="body2" color="text.secondary">
-            Add references cited in this article. At least one reference is required.
+            Add the article's own profiles (versions or database records). At least one profile is required; citations are managed on the next step.
           </Typography>
         </Box>
 
-        {/* Added References List */}
+        {/* Added Profiles List */}
         {formData.references.length > 0 && (
           <Paper sx={{ p: 2 }}>
             <Typography variant="subtitle2" gutterBottom>
-              Added References ({formData.references.length})
+              Added Profiles ({formData.references.length})
             </Typography>
             <Box sx={{ display: 'flex', flexDirection: 'column', gap: 2, mt: 2 }}>
               {formData.references.map((ref) => (
@@ -1549,7 +1854,7 @@ const ArticleDialog = ({ open, mode, article, onClose, onSave }: ArticleDialogPr
                           <Chip label="Primary" size="small" color="primary" variant="outlined" />
                         )}
                         <Chip
-                          label={ref.role === 'self' ? 'Self profile' : 'Cited reference'}
+                          label={`Citations ${ref.citations?.length || 0}`}
                           size="small"
                           variant="outlined"
                         />
@@ -1654,226 +1959,152 @@ const ArticleDialog = ({ open, mode, article, onClose, onSave }: ArticleDialogPr
           </Paper>
         )}
 
-        {/* Add New Reference Form */}
-        <Paper sx={{ p: 3 }}>
-          <Typography variant="subtitle2" gutterBottom>
-            Add New Reference
-          </Typography>
-
-          <Box sx={{ display: 'flex', flexDirection: 'column', gap: 2, mt: 2 }}>
-            {/* Signature Management Section - FIRST */}
-            <Box>
-              <Box sx={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', mb: 2 }}>
-                <Box>
-                  <Typography variant="subtitle2" gutterBottom>
-                    Signatures (Authors & Affiliations) *
-                  </Typography>
-                  <Typography variant="caption" color="text.secondary">
-                    Add author-affiliation pairs for this reference. Each signature represents one author from one institution.
-                  </Typography>
-                </Box>
-                <Button
-                  variant="outlined"
-                  size="small"
-                  onClick={handleAddSignature}
-                  startIcon={<CloudUploadIcon />}
-                >
-                  Add Signature
-                </Button>
-              </Box>
-
-              {/* Signatures List */}
-              {currentReference.signatures.length > 0 ? (
-                <Box sx={{ display: 'flex', flexDirection: 'column', gap: 1 }}>
-                  {currentReference.signatures.map((sig: Signature, index: number) => {
-                    const author = authors.find(a => a.id === sig.authorId)
-                    const affiliation = affiliations.find(a => a.id === sig.affiliationId)
-                    return (
-                      <Paper
-                        key={index}
-                        sx={{
-                          p: 2,
-                          bgcolor: '#424242',
-                          border: '1px solid',
-                          borderColor: '#616161',
-                          color: '#ffffff'
-                        }}
-                      >
-                        <Box sx={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-                          <Box sx={{ flex: 1 }}>
-                            <Box sx={{ display: 'flex', alignItems: 'center', gap: 1, mb: 1 }}>
-                              <Chip label={`#${index + 1}`} size="small" color="primary" />
-                              <Chip label={author?.name || 'Unknown Author'} size="small" />
-                              <Typography variant="caption" sx={{ color: '#ffffff' }}>@</Typography>
-                              <Chip label={affiliation?.name || 'Unknown Affiliation'} size="small" color="secondary" />
-                            </Box>
-                            <Typography variant="caption" sx={{ color: '#e0e0e0' }}>
-                              {sig.name || `${formData.artTitle}-Ref${currentReference.refNo}-Sig${index + 1}`}
-                            </Typography>
-                          </Box>
-                          <Box sx={{ display: 'flex', gap: 1 }}>
-                            <Button
-                              size="small"
-                              variant="outlined"
-                              sx={{ color: '#ffffff', borderColor: '#ffffff' }}
-                              onClick={() => handleEditSignature(index)}
-                            >
-                              Edit
-                            </Button>
-                            <Button
-                              size="small"
-                              variant="outlined"
-                              color="error"
-                              onClick={() => handleDeleteSignature(index)}
-                            >
-                              Remove
-                            </Button>
-                          </Box>
-                        </Box>
-                      </Paper>
-                    )
-                  })}
-                </Box>
-              ) : (
-                <Paper sx={{ p: 3, textAlign: 'center', bgcolor: '#424242', border: '1px solid #616161' }}>
-                  <Typography variant="body2" sx={{ color: '#e0e0e0' }}>
-                    No signatures added yet. Click "Add Signature" to add author-affiliation pairs.
-                  </Typography>
-                </Paper>
-              )}
-            </Box>
-
-            <Divider sx={{ my: 2 }} />
-
-            {/* Row 1: Index and Title */}
-            <Box sx={{ display: 'flex', gap: 2 }}>
-              <TextField
-                label="Platform Index"
-                placeholder="e.g., arxiv 2501.34521"
-                value={currentReference.refIndex}
-                onChange={(e) => setCurrentReference({ ...currentReference, refIndex: e.target.value })}
-                fullWidth
-                helperText="Optional: Platform-specific identifier"
-              />
-              <TextField
-                label="Title"
-                value={currentReference.refTitle}
-                onChange={(e) => setCurrentReference({ ...currentReference, refTitle: e.target.value })}
-                fullWidth
-                helperText="Optional"
-              />
-            </Box>
-
-            <TextField
-              select
-              label="Profile Role"
-              value={currentReference.role}
-              onChange={(e) => setCurrentReference({
-                ...currentReference,
-                role: e.target.value as 'self' | 'cited'
-              })}
-              helperText="Self profile is a version of this article; Cited reference is a work cited by this article"
-              sx={{ maxWidth: 320 }}
-            >
-              <MenuItem value="self">Self profile</MenuItem>
-              <MenuItem value="cited">Cited reference</MenuItem>
-            </TextField>
-
-            {/* Row 2: Publication and Year */}
-            <Box sx={{ display: 'flex', gap: 2 }}>
-              <TextField
-                label="Publication *"
-                value={currentReference.refPublication}
-                onChange={(e) => setCurrentReference({ ...currentReference, refPublication: e.target.value })}
-                fullWidth
-                required
-                helperText="Required: Journal, conference, etc."
-              />
-              <TextField
-                label="Year"
-                type="number"
-                value={currentReference.refYear || ''}
-                onChange={(e) => setCurrentReference({ ...currentReference, refYear: e.target.value ? parseInt(e.target.value) : null })}
-                sx={{ width: '150px' }}
-                helperText="Optional"
-              />
-            </Box>
-
-            {/* Row 3: Volume, Issue, Pages */}
-            <Box sx={{ display: 'flex', gap: 2 }}>
-              <TextField
-                label="Volume"
-                type="number"
-                value={currentReference.refVolume || ''}
-                onChange={(e) => setCurrentReference({ ...currentReference, refVolume: e.target.value ? parseInt(e.target.value) : null })}
-                sx={{ width: '120px' }}
-                helperText="Optional"
-              />
-              <TextField
-                label="Issue"
-                type="number"
-                value={currentReference.refIssue || ''}
-                onChange={(e) => setCurrentReference({ ...currentReference, refIssue: e.target.value ? parseInt(e.target.value) : null })}
-                sx={{ width: '120px' }}
-                helperText="Optional"
-              />
-              <TextField
-                label="Start Page"
-                type="number"
-                value={currentReference.refStartPage || ''}
-                onChange={(e) => setCurrentReference({ ...currentReference, refStartPage: e.target.value ? parseInt(e.target.value) : null })}
-                sx={{ width: '150px' }}
-                helperText="Optional"
-              />
-              <TextField
-                label="End Page *"
-                type="number"
-                value={currentReference.refEndPage || ''}
-                onChange={(e) => setCurrentReference({ ...currentReference, refEndPage: e.target.value ? parseInt(e.target.value) : null })}
-                sx={{ width: '150px' }}
-                required
-                helperText="Required"
-              />
-            </Box>
-
-            {/* Row 4: DOI */}
-            <TextField
-              label="DOI"
-              placeholder="e.g., 10.1234/example.2024.001"
-              value={currentReference.refDoi}
-              onChange={(e) => setCurrentReference({ ...currentReference, refDoi: e.target.value })}
-              fullWidth
-              helperText="Optional: Digital Object Identifier"
-            />
-
-            {/* Row 5: Abstract */}
-            <TextField
-              label="Abstract *"
-              value={currentReference.refAbs}
-              onChange={(e) => setCurrentReference({ ...currentReference, refAbs: e.target.value })}
-              fullWidth
-              multiline
-              rows={4}
-              required
-              helperText="Required: Brief summary of the reference"
-            />
-
-            {/* Add Button */}
-            <Button
-              variant="contained"
-              onClick={handleAddReference}
-              sx={{ alignSelf: 'flex-start', mt: 2 }}
-            >
-              Add Reference
-            </Button>
-          </Box>
-        </Paper>
+        {renderReferenceForm('Add New Profile', 'Add Profile')}
 
       </Box>
     )
   }
 
-  // Step 3: Entity Tags
+  // Step 3: Citations
+  const renderCitationsStep = () => {
+    const effectiveSelectedRefNo = getSelectedCitationRefNo()
+    const selectedProfile = formData.references.find(
+      ref => ref.refNo === effectiveSelectedRefNo
+    ) || null
+    const selectedCitations = selectedProfile?.citations || []
+    const currentSelfProfileIds = new Set(
+      formData.references.map(ref => ref.id).filter(Boolean)
+    )
+    const alreadyCitedIds = new Set(
+      selectedCitations.map(citation => citation.id).filter(Boolean)
+    )
+    const citeableProfiles = allProfiles.filter(profile =>
+      profile.id
+      && !currentSelfProfileIds.has(profile.id)
+      && !alreadyCitedIds.has(profile.id)
+    )
+
+    return (
+      <Box sx={{ display: 'flex', flexDirection: 'column', gap: 3 }}>
+        <Box>
+          <Typography variant="h6" gutterBottom>
+            Citations
+          </Typography>
+          <Typography variant="body2" color="text.secondary">
+            Each profile has its own citation list. Cite an existing profile from the library or create an external citation that is not in the library yet.
+          </Typography>
+        </Box>
+
+        {formData.references.length === 0 ? (
+          <Alert severity="info">Add at least one profile before entering citations.</Alert>
+        ) : (
+          <>
+            <TextField
+              select
+              label="Citing Profile"
+              value={effectiveSelectedRefNo === null ? '' : String(effectiveSelectedRefNo)}
+              onChange={(event) => setSelectedCitationRefNo(Number(event.target.value))}
+              helperText="Citations are stored on the selected profile; the article aggregates its profiles later."
+              sx={{ maxWidth: 640 }}
+            >
+              {formData.references.map(ref => (
+                <MenuItem key={ref.refNo} value={String(ref.refNo)}>
+                  {`#${ref.refNo} ${ref.refTitle || 'Untitled profile'}${ref.refNo === formData.artPrimaryRefEntry ? ' (Primary)' : ''}`}
+                </MenuItem>
+              ))}
+            </TextField>
+
+            {selectedProfile && (
+              <>
+                <Box>
+                  <Typography variant="subtitle1" gutterBottom>
+                    Citations of {selectedProfile.refTitle || 'Untitled profile'}
+                  </Typography>
+
+                  {selectedCitations.length === 0 ? (
+                    <Typography variant="body2" color="text.secondary">
+                      No citations recorded for this profile yet.
+                    </Typography>
+                  ) : (
+                    <Box sx={{ display: 'flex', flexDirection: 'column', gap: 1 }}>
+                      {selectedCitations.map((citation, index) => (
+                        <Paper
+                          key={`${citation.id || citation.profileId || citation.refTitle}-${index}`}
+                          sx={{ p: 2, display: 'flex', alignItems: 'flex-start', gap: 2 }}
+                        >
+                          <Box sx={{ flex: 1 }}>
+                            <Typography variant="subtitle2" fontWeight="bold">
+                              {citation.refTitle || 'Untitled reference'}
+                            </Typography>
+                            <Typography variant="caption" color="text.secondary" display="block">
+                              {citation.refPublication || 'Unknown venue'}
+                              {citation.refYear !== null && citation.refYear !== undefined && Math.floor(citation.refYear) !== -1
+                                ? ` (${Math.floor(citation.refYear)})`
+                                : ''}
+                              {citation.refIndex ? ` · ${citation.refIndex}` : ''}
+                            </Typography>
+                            {citation.refDoi && (
+                              <Typography variant="caption" color="text.secondary" display="block">
+                                DOI: {citation.refDoi}
+                              </Typography>
+                            )}
+                            <Typography variant="caption" color="text.secondary" display="block">
+                              Signatures: {citation.signatures?.length || 0}
+                            </Typography>
+                          </Box>
+                          <Button
+                            size="small"
+                            color="error"
+                            onClick={() => handleRemoveCitation(selectedProfile.refNo, index)}
+                          >
+                            Remove
+                          </Button>
+                        </Paper>
+                      ))}
+                    </Box>
+                  )}
+                </Box>
+
+                <Autocomplete
+                  options={citeableProfiles}
+                  getOptionLabel={(option) =>
+                    `${option.refTitle || 'Untitled profile'}${option.refYear !== null && option.refYear !== undefined && Math.floor(option.refYear) !== -1 ? ` (${Math.floor(option.refYear)})` : ''}${option.profileId ? ` · ${option.profileId}` : ''}`
+                  }
+                  value={null}
+                  onChange={(_event, value) => {
+                    if (value) handleAddExistingCitation(value)
+                  }}
+                  renderInput={(params) => (
+                    <TextField
+                      {...params}
+                      label="Cite an Existing Profile"
+                      placeholder="Search by title, year or profile id"
+                    />
+                  )}
+                />
+
+                <Box>
+                  <Button
+                    variant="outlined"
+                    onClick={() => setShowExternalCitationForm(previous => !previous)}
+                  >
+                    {showExternalCitationForm ? 'Hide External Citation Form' : 'Add External Citation'}
+                  </Button>
+                </Box>
+
+                {showExternalCitationForm && renderReferenceForm(
+                  'Add External Citation',
+                  'Add External Citation'
+                )}
+              </>
+            )}
+          </>
+        )}
+      </Box>
+    )
+  }
+
+  // Step 4: Entity Tags
   const renderEntityTagsStep = () => {
     // Convert formData.entityTags (string IDs) to EntityType objects for Autocomplete
     const selectedEntityObjects = formData.entityTags
@@ -2731,10 +2962,10 @@ const ArticleDialog = ({ open, mode, article, onClose, onSave }: ArticleDialogPr
           </Paper>
         )}
 
-        {/* References */}
+        {/* Profiles */}
         <Paper sx={{ p: 2 }}>
           <Typography variant="subtitle1" fontWeight="bold" gutterBottom>
-            References
+            Profiles
           </Typography>
           {formData.references.length > 0 ? (
             <Box sx={{ display: 'flex', flexDirection: 'column', gap: 2 }}>
@@ -2885,7 +3116,7 @@ const ArticleDialog = ({ open, mode, article, onClose, onSave }: ArticleDialogPr
             </Box>
           ) : (
             <Typography variant="body2" color="text.secondary">
-              No references added
+              No profiles added
             </Typography>
           )}
         </Paper>
@@ -3079,10 +3310,11 @@ const ArticleDialog = ({ open, mode, article, onClose, onSave }: ArticleDialogPr
         {/* Step Content */}
         <Box sx={{ mt: 2 }}>
           {activeStep === 0 && renderBasicInfoStep()}
-          {activeStep === 1 && renderReferencesStep()}
-          {activeStep === 2 && renderEntityTagsStep()}
-          {activeStep === 3 && renderContributionsStep()}
-          {activeStep === 4 && renderPreviewStep()}
+          {activeStep === 1 && renderProfilesStep()}
+          {activeStep === 2 && renderCitationsStep()}
+          {activeStep === 3 && renderEntityTagsStep()}
+          {activeStep === 4 && renderContributionsStep()}
+          {activeStep === 5 && renderPreviewStep()}
         </Box>
       </DialogContent>
       <DialogActions>

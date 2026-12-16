@@ -75,7 +75,6 @@ interface Signature {
 interface Reference {
   id?: string
   profileId?: string
-  role: 'self' | 'cited'
   refNo: number
   refIndex: string
   refTitle: string
@@ -88,6 +87,7 @@ interface Reference {
   refDoi: string
   refAbs: string
   signatures: Signature[]
+  citations?: Reference[]
 }
 
 interface EntityTag {

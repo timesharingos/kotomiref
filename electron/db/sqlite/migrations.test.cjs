@@ -121,6 +121,12 @@ function appendNodeAttribute(db, nodeId, attributeId) {
         .run(JSON.stringify(attributeIds), nodeId)
 }
 
+function hasProfileCitation(db, fromId, toId) {
+    return !!db.prepare(
+        "SELECT id FROM rel WHERE type = ? AND fromid = ? AND toid = ?",
+    ).get(articleType.ProfileCitation.instance.id, fromId, toId)
+}
+
 function createLegacyArticle(db) {
     const title = "Legacy Article"
     const titleAttribute = insertAttribute(db, articleType.AttributeArtTitle.instance.id, title)
@@ -243,7 +249,7 @@ describe("stateversion migrations", () => {
         ).toBe(MIGRATIONS.length)
     })
 
-    test("assigns self/cited roles and stable profile ids", () => {
+    test("migrates cited references to profile citations and keeps profile ids", () => {
         const { articleId, primaryReferenceId, citedReferenceId } = createLegacyDatabase(db)
         runMigrations(db)
 
@@ -273,7 +279,8 @@ describe("stateversion migrations", () => {
         )
 
         expect(primaryRole.raw).toBe("self")
-        expect(citedRole.raw).toBe("cited")
+        expect(citedRole).toBeNull()
+        expect(hasProfileCitation(db, primaryReferenceId, citedReferenceId)).toBe(true)
         expect(primaryProfileId.raw).toMatch(/^profile_/)
         expect(citedProfileId.raw).toMatch(/^profile_/)
         expect(primaryProfileId.raw).not.toBe(citedProfileId.raw)
@@ -441,8 +448,9 @@ describe("stateversion migrations", () => {
                 articleId,
                 citedReferenceId,
                 articleType.AttributeRefEntryRole.instance.id,
-            ).raw,
-        ).toBe("cited")
+            ),
+        ).toBeNull()
+        expect(hasProfileCitation(db, primaryReferenceId, citedReferenceId)).toBe(true)
         expect(findAttributeByType(db, primaryReferenceId, legacyReferenceRoleType.id)).toBeNull()
         expect(
             db.prepare("SELECT COUNT(*) AS count FROM type WHERE id = ?")

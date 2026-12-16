@@ -37,7 +37,7 @@ check other items in the *Tech entity*, and add proper entity.
 Switch to the *Signature*, and add proper authors and corresponding affiliations.
 
 ## Step6: Add article
-Switch to the *Article*, follow the wizard to adding articles.
+Switch to the *Article*, follow the wizard to adding articles. The *Profiles* step records the article's own versions or database records (one profile is marked primary); the *Citations* step edits each profile's citation list. A citation can reuse an existing profile from the library or add an external work that is not in the library yet.
 
 ## Step7: Exploring the entities.
 
@@ -46,6 +46,9 @@ Switch to the *Article*, follow the wizard to adding articles.
 1. Switch to the *Search*, select the *Entity Improvement Path*.
 2. Select one entity to search.
 3. The improvement path of this entity is present.
+
+## Step8: Explore citation statistics
+Switch to *Citations* to inspect citation counts at article, profile, signature and author level.
 
 # Testing
 
@@ -63,4 +66,17 @@ The database stores its data model version in the `meta` table (`stateversion`) 
 - a database already stamped with the target version but missing a migration ledger entry is repaired by running the unrecorded migration;
 - a database newer than the app is rejected.
 
-The `0.2.0-20261216` migration adds the stable Reference profile id (`refProfileId`), stores the self/cited role on the `ArticleRefEntry` relation (`refEntryRole`), and canonicalizes reusable Signature nodes. Migration code and tests live under `electron/db/sqlite/`.
+The `0.2.0-20261216` migration adds the stable Reference profile id (`refProfileId`), canonicalizes reusable Signature nodes, and moves citations into `ProfileCitation` relations (citing profile → cited profile). Legacy `ArticleRefEntry` relations with role `cited` are converted into `ProfileCitation` relations from the article's primary self profile; `ArticleRefEntry` now links an article to its own profiles (`refEntryRole = self`). Migration code and tests live under `electron/db/sqlite/`.
+
+## Profiles, signatures and citations
+
+- An article (work) has one or more **profiles**. A profile is a `Reference` node and may be a self profile of an article or an external profile that is only cited.
+- A **signature** is an author–affiliation pair. Signatures are reused across profiles.
+- Citations are **profile → profile** relations: every profile owns its own citation list. When a citation targets a work already in the library, the existing profile is reused; otherwise a new external profile is created.
+- Citation statistics are derived from these relations:
+  - profile `citedByCount`: distinct citing works that cite the profile;
+  - article `citedByCount`: distinct citing works citing any of its self profiles;
+  - signature `profileWeightedCitedBy` (sum over its profiles) and `dedupCitedBy` (distinct citing works);
+  - author `citedByCount`: sum of article counts over works where the author appears through signatures.
+
+The Electron E2E suite covers migration scenarios, profile/signature creation and reuse, per-profile citation entry/update, citation aggregation, and the *Citations* page.

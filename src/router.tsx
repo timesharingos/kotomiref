@@ -8,6 +8,7 @@ import ArticleDetailPage from './components/toolbar/article/ArticleDetailPage'
 import EntityPage from './components/toolbar/EntityPage'
 import SignaturePage from './components/toolbar/SignaturePage'
 import SettingPage from './components/toolbar/SettingPage'
+import CitationsPage from './components/toolbar/CitationsPage'
 
 const router = createHashRouter([
     {path: "/", Component: App},
@@ -17,6 +18,7 @@ const router = createHashRouter([
     {path: "/article/:id", Component: ArticleDetailPage},
     {path: "/entity", Component: EntityPage},
     {path: "/signature", Component: SignaturePage},
+    {path: "/citations", Component: CitationsPage},
     {path: "/settings", Component: SettingPage},
     {path: "/config", Component: ConfigPage}
 ])

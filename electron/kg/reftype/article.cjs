@@ -293,6 +293,19 @@ class ArticleContrib extends kg_interface.InstanceRel{
     static get instance(){return ArticleContrib.#instance}
 }
 
+class ProfileCitation extends kg_interface.InstanceRel{
+    static #first_create = true
+    static #instance = new ProfileCitation()
+    constructor(){
+        if(!ProfileCitation.#first_create){
+            throw new TypeError("ProfileCitation is not constructable, use ProfileCitation.instance instead.")
+        }
+        ProfileCitation.#first_create = false
+        super("profileCitation", Reference.instance.id, Reference.instance.id)
+    }
+    static get instance(){return ProfileCitation.#instance}
+}
+
 module.exports = {
     AttributeArtTitle, AttributeArtPrimaryRefEntry, AttributeArtPath,
     AttributeRefNo, AttributeRefIndex, AttributeRefTitle,
@@ -300,5 +313,5 @@ module.exports = {
     AttributeRefStartPage, AttributeRefEndPage, AttributeRefDoi,
     AttributeRefAbstract, AttributeRefProfileId, AttributeRefEntryRole,
     Article, Reference,
-    ArticleRefEntry, ArticleContrib, ArticleTag, RefSignature
+    ArticleRefEntry, ArticleContrib, ArticleTag, RefSignature, ProfileCitation
 }

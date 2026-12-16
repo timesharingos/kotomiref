@@ -123,7 +123,6 @@ interface ReferenceSignature {
 interface Reference {
   id?: string;
   profileId?: string;
-  role: 'self' | 'cited';
   refNo: number;
   refIndex: string;
   refTitle: string;
@@ -136,6 +135,55 @@ interface Reference {
   refDoi: string;
   refAbs: string;
   signatures: ReferenceSignature[];
+  citations?: Reference[];
+}
+
+interface ProfileItem extends Reference {
+  articleIds: string[];
+  articleTitles: string[];
+}
+
+interface CitationStatsArticle {
+  id: string;
+  title: string;
+  profileIds: string[];
+  profileCount: number;
+  citedByCount: number;
+}
+
+interface CitationStatsProfile extends Reference {
+  articleIds: string[];
+  articleTitles: string[];
+  citedByCount: number;
+  citesCount: number;
+}
+
+interface CitationStatsSignature {
+  id: string;
+  name: string;
+  authorId: string;
+  authorName: string;
+  affiliationId: string;
+  affiliationName: string;
+  profileCount: number;
+  workCount: number;
+  profileWeightedCitedBy: number;
+  dedupCitedBy: number;
+}
+
+interface CitationStatsAuthor {
+  id: string;
+  name: string;
+  signatureCount: number;
+  workCount: number;
+  citedByCount: number;
+}
+
+interface CitationStats {
+  articles: CitationStatsArticle[];
+  profiles: CitationStatsProfile[];
+  signatures: CitationStatsSignature[];
+  authors: CitationStatsAuthor[];
 }
 
 interface Article {
@@ -249,6 +297,12 @@ declare global {
       entityImprovementPath: (entityId: string) => Promise<SearchGraphResult>;
       problemDefinitionsAndSolutions: (problemId: string) => Promise<SearchGraphResult>;
       oneHopNeighbors: (nodeId: string) => Promise<SearchGraphResult>;
+    };
+    profile: {
+      getAll: () => Promise<ProfileItem[]>;
+    };
+    citation: {
+      getStats: () => Promise<CitationStats>;
     };
   }
 }

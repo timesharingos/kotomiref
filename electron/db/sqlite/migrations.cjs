@@ -117,6 +117,13 @@ function insertRel(db, rel) {
     return rel.id
 }
 
+function deleteRelationAndAttributes(db, relation) {
+    for (const attributeId of JSON.parse(relation.attr)) {
+        db.prepare("DELETE FROM attribute WHERE id = ?").run(attributeId)
+    }
+    db.prepare("DELETE FROM rel WHERE id = ?").run(relation.id)
+}
+
 function isSyntheticSignatureName(name) {
     return (
         /^node_.*_sig_/.test(name) ||
@@ -309,6 +316,77 @@ function migrateArticleReferenceRoles(db) {
     }
 }
 
+function findPrimarySelfProfileId(db, articleId) {
+    const article = getNode(db, articleId)
+    if (!article) return null
+
+    const primaryAttribute = findAttributeByType(
+        db,
+        article,
+        articleType.AttributeArtPrimaryRefEntry.instance.id,
+    )
+    const articleRelations = db.prepare(
+        "SELECT * FROM rel WHERE type = ? AND fromid = ? ORDER BY rowid",
+    ).all(articleType.ArticleRefEntry.instance.id, articleId)
+
+    const selfRelations = articleRelations.filter((relation) => {
+        const roleAttribute = findRelationAttributeByType(
+            db,
+            relation,
+            ARTICLE_REF_ENTRY_ROLE_ATTR_ID,
+        )
+        if (roleAttribute) return String(roleAttribute.raw) === "self"
+        return deriveArticleReferenceRole(db, relation) === "self"
+    })
+    if (selfRelations.length === 0) return null
+
+    if (primaryAttribute) {
+        const primaryRefNo = Number(primaryAttribute.raw)
+        for (const relation of selfRelations) {
+            const reference = getNode(db, relation.toid)
+            const refNoAttribute = reference
+                ? findAttributeByType(db, reference, articleType.AttributeRefNo.instance.id)
+                : null
+            if (refNoAttribute && Number(refNoAttribute.raw) === primaryRefNo) {
+                return relation.toid
+            }
+        }
+    }
+
+    return selfRelations[0].toid
+}
+
+function migrateProfileCitations(db) {
+    const articleRelations = db.prepare(
+        "SELECT * FROM rel WHERE type = ? ORDER BY rowid",
+    ).all(articleType.ArticleRefEntry.instance.id)
+
+    for (const relation of articleRelations) {
+        const roleAttribute = findRelationAttributeByType(
+            db,
+            relation,
+            ARTICLE_REF_ENTRY_ROLE_ATTR_ID,
+        )
+        const role = roleAttribute
+            ? String(roleAttribute.raw)
+            : deriveArticleReferenceRole(db, relation)
+        if (role !== "cited") continue
+
+        const citingProfileId = findPrimarySelfProfileId(db, relation.fromid)
+        if (!citingProfileId) continue
+
+        const citationRel = new kg_interface.Rel(
+            articleType.ProfileCitation.instance.id,
+            `${citingProfileId}_cites_${relation.toid}`,
+            [],
+            citingProfileId,
+            relation.toid,
+        )
+        insertRel(db, citationRel.toDb())
+        deleteRelationAndAttributes(db, relation)
+    }
+}
+
 function migrateCanonicalSignatures(db) {
     const refSignatureTypeId = articleType.RefSignature.instance.id
     const relations = db.prepare(
@@ -377,6 +455,12 @@ function migrateTo_0_2_0_20261216(db) {
     migrateCanonicalSignatures(db)
 }
 
+function migrateTo_0_2_0_20261216WithCitations(db) {
+    migrateTo_0_2_0_20261216(db)
+    upsertType(db, articleType.ProfileCitation.instance)
+    migrateProfileCitations(db)
+}
+
 const MIGRATIONS = [
     {
         id: "0.2.0-20261216.profile-signature-model",
@@ -389,6 +473,14 @@ const MIGRATIONS = [
         id: "0.2.0-20261216.role-on-article-ref-entry",
         version: CURRENT_STATE_VERSION,
         up: migrateTo_0_2_0_20261216,
+    },
+    {
+        // Citations are profile-to-profile relations. Legacy ArticleRefEntry
+        // relations with role cited become ProfileCitation relations, with the
+        // article's primary self profile as the citing profile.
+        id: "0.2.0-20261216.profile-citations",
+        version: CURRENT_STATE_VERSION,
+        up: migrateTo_0_2_0_20261216WithCitations,
     },
 ]
 
