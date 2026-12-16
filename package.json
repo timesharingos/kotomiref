@@ -11,7 +11,7 @@
     "dev": "concurrently --kill-others \"wait-on http://localhost:5173 && cross-env NODE_ENV=dev electron .\" \"vite\" ",
     "prod": "npm run build && cross-env NODE_ENV=prod electron .",
     "build-all": "npm run build && electron-builder --win",
-    "test": "jest --runInBand",
+    "test": "cross-env NODE_OPTIONS=--experimental-vm-modules jest --runInBand",
     "test:e2e": "npm run build && node e2e/stateversion.electron.cjs",
     "test:all": "npm test && npm run test:e2e"
   },
@@ -89,6 +89,9 @@
       "README.md",
       "!**/*.test.cjs",
       "!**/*.d.ts"
+    ],
+    "asarUnpack": [
+      "node_modules/pdfjs-dist/**/*"
     ]
   }
 }

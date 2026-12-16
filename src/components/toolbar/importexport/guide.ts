@@ -1,4 +1,4 @@
-export type DatasetTab = 'export' | 'import' | 'guide'
+export type DatasetTab = 'export' | 'import' | 'ai' | 'guide'
 export type DatasetFormat = 'json' | 'yaml'
 export type ImportMode = 'merge' | 'replace'
 

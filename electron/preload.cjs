@@ -162,3 +162,30 @@ contextBridge.exposeInMainWorld(
         getCatalog: () => ipcRenderer.invoke("dataset:getCatalog")
     }
 )
+
+let llmProgressListener = null
+contextBridge.exposeInMainWorld(
+    'llm',
+    {
+        getConfig: () => ipcRenderer.invoke("llm:getConfig"),
+        saveConfig: (config) => ipcRenderer.invoke("llm:saveConfig", config),
+        testConnection: () => ipcRenderer.invoke("llm:testConnection"),
+        chooseSourceFile: () => ipcRenderer.invoke("llm:chooseSourceFile"),
+        run: (options) => ipcRenderer.invoke("llm:run", options),
+        cancel: (runId) => ipcRenderer.invoke("llm:cancel", runId),
+        onProgress: (callback) => {
+            if (typeof callback !== "function") return
+            if (llmProgressListener) {
+                ipcRenderer.removeListener("llm:progress", llmProgressListener)
+            }
+            llmProgressListener = (_event, payload) => callback(payload)
+            ipcRenderer.on("llm:progress", llmProgressListener)
+        },
+        offProgress: () => {
+            if (llmProgressListener) {
+                ipcRenderer.removeListener("llm:progress", llmProgressListener)
+                llmProgressListener = null
+            }
+        }
+    }
+)

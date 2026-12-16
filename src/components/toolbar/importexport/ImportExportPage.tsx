@@ -32,6 +32,7 @@ import {
 import type { SxProps, Theme } from '@mui/material/styles'
 import ExpandMoreIcon from '@mui/icons-material/ExpandMore'
 import Layout from '../../Layout'
+import AIIngestPanel from './AIIngestPanel'
 import {
   buildLlmPrompt,
   buildLlmPromptWithExample,
@@ -415,6 +416,15 @@ function ImportExportPage() {
     setImportResult(null)
   }
 
+  const handleSendToImport = (text: string) => {
+    setImportFile(null)
+    setImportText(text)
+    setImportMode('merge')
+    resetImportPreview()
+    setTab('import')
+    notify('Candidate moved to the Import tab for review', 'info')
+  }
+
   const handleChooseImportFile = async () => {
     try {
       const filePath = await window.electron.selectDatasetFile()
@@ -531,6 +541,7 @@ function ImportExportPage() {
           <Typography variant="body2" color="text.secondary">
             Move the complete Kotomiref knowledge model in and out as one LLM-friendly JSON or YAML dataset.
             Profiles, signatures and per-profile citations are first-class records; AI4S provenance and identifiers are preserved.
+            The AI Ingest tab can also let an LLM read the current library and draft a merge-mode candidate for your review.
           </Typography>
         </Box>
 
@@ -542,6 +553,7 @@ function ImportExportPage() {
         >
           <Tab value="export" label="Export" />
           <Tab value="import" label="Import" />
+          <Tab value="ai" label="AI Ingest" />
           <Tab value="guide" label="Format & LLM" />
         </Tabs>
 
@@ -930,6 +942,14 @@ function ImportExportPage() {
             </Paper>
           </Box>
         )}
+
+        <Box sx={{ display: tab === 'ai' ? 'block' : 'none' }}>
+          <AIIngestPanel
+            formatPrompt={promptText}
+            promptReady={Boolean(promptStateVersion)}
+            onSendToImport={handleSendToImport}
+          />
+        </Box>
       </Box>
 
       <Dialog open={confirmReplaceOpen} onClose={() => setConfirmReplaceOpen(false)}>

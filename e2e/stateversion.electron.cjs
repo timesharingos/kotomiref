@@ -1,5 +1,6 @@
 const assert = require("node:assert/strict")
 const fs = require("node:fs")
+const http = require("node:http")
 const os = require("node:os")
 const path = require("node:path")
 const { _electron: electron } = require("playwright-core")
@@ -155,13 +156,181 @@ async function withTempWorkspace(run) {
     }
 }
 
+// A tiny OpenAI-compatible provider used by the AI Ingest E2E scenario. It
+// checks auth/model, serves /v1/models and scripts three chat completions:
+// inspect the catalog, submit an invalid candidate, then submit a corrected one.
+async function startMockProvider() {
+    const invalidDataset = {
+        format: "kotomiref.dataset",
+        formatVersion: "2.0",
+        stateVersion: INITIAL_STATE_VERSION,
+        articles: [
+            {
+                id: "article:ai-followup",
+                kind: "article",
+                title: "AI Follow-up",
+                primaryProfile: "profile:ai-followup",
+                profiles: ["profile:ai-followup"],
+                entityTags: ["object:transformer"],
+            },
+        ],
+        profiles: [
+            {
+                id: "profile:ai-followup",
+                kind: "profile",
+                title: "AI Follow-up",
+                citations: ["profile:missing"],
+            },
+        ],
+    }
+    const validDataset = {
+        ...invalidDataset,
+        profiles: [
+            {
+                id: "profile:ai-followup",
+                kind: "profile",
+                title: "AI Follow-up",
+                citations: ["profile:p3"],
+            },
+        ],
+    }
+    const call = (id, name, args) => ({
+        id,
+        type: "function",
+        function: { name, arguments: JSON.stringify(args) },
+    })
+    const script = [
+        {
+            delayMs: 0,
+            content: null,
+            toolCall: call("call_inspect", "get_library_catalog", {}),
+        },
+        {
+            delayMs: 0,
+            content: "I will submit a draft candidate.",
+            toolCall: call("call_submit_bad", "submit_dataset", { dataset: invalidDataset }),
+        },
+        {
+            delayMs: 3000,
+            content: null,
+            toolCall: call("call_submit_good", "submit_dataset", { dataset: validDataset }),
+        },
+    ]
+    const requests = []
+    let chatIndex = 0
+
+    const send = (res, status, payload) => {
+        if (res.writableEnded) return
+        const body = JSON.stringify(payload)
+        res.writeHead(status, {
+            "content-type": "application/json",
+            "content-length": Buffer.byteLength(body),
+        })
+        res.end(body)
+    }
+
+    const server = http.createServer((req, res) => {
+        const chunks = []
+        req.on("data", chunk => chunks.push(chunk))
+        req.on("end", () => {
+            const url = new URL(req.url, "http://127.0.0.1")
+            let body = null
+            if (chunks.length > 0) {
+                try {
+                    body = JSON.parse(Buffer.concat(chunks).toString("utf-8"))
+                } catch {
+                    send(res, 400, { error: { message: "invalid JSON body" } })
+                    return
+                }
+            }
+            requests.push({
+                method: req.method,
+                path: url.pathname,
+                headers: req.headers,
+                body,
+            })
+
+            if (url.pathname === "/v1/models") {
+                if (req.headers.authorization !== "Bearer test-key") {
+                    send(res, 401, { error: { message: "invalid api key" } })
+                    return
+                }
+                send(res, 200, {
+                    object: "list",
+                    data: [{ id: "mock-model", object: "model" }],
+                })
+                return
+            }
+
+            if (url.pathname === "/v1/chat/completions") {
+                if (req.headers.authorization !== "Bearer test-key") {
+                    send(res, 401, { error: { message: "invalid api key" } })
+                    return
+                }
+                if (body?.model !== "mock-model") {
+                    send(res, 400, { error: { message: "unexpected model" } })
+                    return
+                }
+                if (!Array.isArray(body?.tools) || body.tools.length === 0) {
+                    send(res, 400, { error: { message: "tools were not sent" } })
+                    return
+                }
+                const entry = script[chatIndex]
+                chatIndex += 1
+                if (!entry) {
+                    send(res, 500, { error: { message: "mock script exhausted" } })
+                    return
+                }
+                const payload = {
+                    id: `chatcmpl-${chatIndex}`,
+                    object: "chat.completion",
+                    created: Math.floor(Date.now() / 1000),
+                    model: body.model,
+                    choices: [{
+                        index: 0,
+                        message: {
+                            role: "assistant",
+                            content: entry.content,
+                            tool_calls: [entry.toolCall],
+                        },
+                        finish_reason: "tool_calls",
+                    }],
+                    usage: { prompt_tokens: 100, completion_tokens: 20, total_tokens: 120 },
+                }
+                if (entry.delayMs > 0) {
+                    setTimeout(() => send(res, 200, payload), entry.delayMs)
+                } else {
+                    send(res, 200, payload)
+                }
+                return
+            }
+
+            send(res, 404, { error: { message: "not found" } })
+        })
+    })
+
+    await new Promise((resolve, reject) => {
+        server.once("error", reject)
+        server.listen(0, "127.0.0.1", resolve)
+    })
+    const address = server.address()
+    return {
+        baseUrl: `http://127.0.0.1:${address.port}/v1`,
+        requests,
+        async close() {
+            server.closeAllConnections?.()
+            await new Promise(resolve => server.close(() => resolve()))
+        },
+    }
+}
+
 // The electron app is launched per scenario through withTempWorkspace. Keeping
 // the assertions in one main function makes failures explicit when run as a
 // standalone script.
 async function main() {
     assert.ok(fs.existsSync(DIST_INDEX), "dist/index.html is missing; run npm run build before the E2E test")
 
-    console.log("E2E 1/6: add stateversion to a legacy database and display it in the renderer")
+    console.log("E2E 1/7: add stateversion to a legacy database and display it in the renderer")
     await withTempWorkspace(async ({ userDataDir, dbPath, launch, close }) => {
         seedConfig(userDataDir)
         seedLegacyDatabase(dbPath)
@@ -206,7 +375,7 @@ async function main() {
         await close()
     })
 
-    console.log("E2E 2/6: rerun a migration when the target stateversion has no ledger entry")
+    console.log("E2E 2/7: rerun a migration when the target stateversion has no ledger entry")
     await withTempWorkspace(async ({ userDataDir, dbPath, launch, close }) => {
         seedConfig(userDataDir)
         seedExistingStateVersion(dbPath, INITIAL_STATE_VERSION)
@@ -233,7 +402,7 @@ async function main() {
         await close()
     })
 
-    console.log("E2E 3/6: initialize a fresh database from the configuration page")
+    console.log("E2E 3/7: initialize a fresh database from the configuration page")
     await withTempWorkspace(async ({ userDataDir, dbPath, launch, close }) => {
         // No config.json and no database: the app must show initial setup.
         const app = await launch()
@@ -263,7 +432,7 @@ async function main() {
         await close()
     })
 
-    console.log("E2E 4/6: record per-profile citations, reuse profiles and aggregate citation stats")
+    console.log("E2E 4/7: record per-profile citations, reuse profiles and aggregate citation stats")
     await withTempWorkspace(async ({ dbPath, launch, close }) => {
         const app = await launch()
         const mainPage = await initializeFreshApp(app)
@@ -451,7 +620,7 @@ async function main() {
         )
     })
 
-    console.log("E2E 5/6: edit per-profile citations in the article dialog and reuse an existing profile")
+    console.log("E2E 5/7: edit per-profile citations in the article dialog and reuse an existing profile")
     await withTempWorkspace(async ({ dbPath, launch, close }) => {
         const app = await launch()
         const mainPage = await initializeFreshApp(app)
@@ -591,7 +760,7 @@ async function main() {
         )
     })
 
-    console.log("E2E 6/6: export and import datasets through the Import/Export tab")
+    console.log("E2E 6/7: export and import datasets through the Import/Export tab")
     await withTempWorkspace(async ({ dbPath, launch, close }) => {
         const app = await launch()
         const mainPage = await initializeFreshApp(app)
@@ -790,6 +959,162 @@ async function main() {
             "the replacement dataset should retain identity mappings for domain, entity and article",
         )
     })
+
+    console.log("E2E 7/7: let the AI Ingest agent read the library and draft a human-reviewed import")
+    const provider = await startMockProvider()
+    try {
+        await withTempWorkspace(async ({ userDataDir, dbPath, launch, close }) => {
+            const app = await launch()
+            const mainPage = await initializeFreshApp(app)
+
+            // Seed the library with the validated sample so profile:p3 and
+            // object:transformer exist for the agent to reference.
+            const seed = await mainPage.evaluate(async () => {
+                const sample = await window.dataset.getSample()
+                if (!sample.success) return { ok: false, error: sample.error }
+                const imported = await window.dataset.importData({
+                    content: sample.json,
+                    mode: "merge",
+                })
+                return {
+                    ok: imported.ok,
+                    error: imported.ok ? null : imported.errors,
+                }
+            })
+            assert.equal(seed.ok, true, JSON.stringify(seed))
+
+            // Configure the OpenAI-compatible provider through the Settings UI.
+            await mainPage.getByRole("tab", { name: "Settings", exact: true }).click()
+            await mainPage.getByRole("heading", { name: "Settings" }).waitFor()
+            await mainPage.getByLabel(/Base URL/).fill(provider.baseUrl)
+            await mainPage.getByLabel(/^Model/).fill("mock-model")
+            await mainPage.getByLabel(/API Key/).fill("test-key")
+            await mainPage.getByRole("button", { name: "Save LLM Settings", exact: true }).click()
+            await mainPage.getByText(/LLM configuration saved|kept in memory for this session only/).waitFor()
+            await mainPage.getByRole("button", { name: "Test Saved Connection", exact: true }).click()
+            await mainPage.getByText(/Provider reachable/).waitFor()
+
+            const modelsRequest = provider.requests.find(request => request.path === "/v1/models")
+            assert.ok(modelsRequest, "Test Saved Connection should call /v1/models")
+            assert.equal(modelsRequest.headers.authorization, "Bearer test-key")
+
+            await mainPage.getByRole("tab", { name: "Import/Export", exact: true }).click()
+            await mainPage.getByRole("heading", { name: "Import / Export" }).waitFor()
+            await mainPage.getByRole("tab", { name: "AI Ingest", exact: true }).click()
+            await mainPage.getByRole("heading", { name: "AI Ingest agent" }).waitFor()
+            await mainPage.getByText("Model: mock-model").waitFor()
+
+            await mainPage.getByLabel(/Task for the agent/).fill(
+                "Add a follow-up paper that cites the existing work profile:p3 and tags object:transformer.",
+            )
+            await mainPage.getByLabel(/Source material \(optional\)/).fill(
+                "Abstract: a follow-up study on sparse attention and long-context modeling.",
+            )
+            await mainPage.getByRole("button", { name: "Run AI Agent", exact: true }).click()
+
+            // The mock delays the third chat response. The invalid-submit tool
+            // result should appear in the live trace before the candidate does.
+            await mainPage.getByText(/Invalid dataset/).first().waitFor({ timeout: 30000 })
+            const candidateVisibleEarly = await mainPage
+                .getByRole("heading", { name: "Candidate dataset" })
+                .isVisible()
+                .catch(() => false)
+            assert.equal(
+                candidateVisibleEarly,
+                false,
+                "live progress should be visible before the final candidate",
+            )
+
+            await mainPage.getByRole("heading", { name: "Candidate dataset" }).waitFor({ timeout: 30000 })
+            await mainPage.getByText(/Candidate dataset ready/).waitFor()
+
+            const chatRequests = provider.requests.filter(request =>
+                request.path === "/v1/chat/completions",
+            )
+            assert.equal(chatRequests.length, 3, "the scripted agent should need three model rounds")
+            assert.ok(chatRequests.every(request => request.headers.authorization === "Bearer test-key"))
+            assert.ok(chatRequests.every(request => request.body.model === "mock-model"))
+            assert.ok(chatRequests[0].body.messages.some(message =>
+                message.role === "user" && String(message.content).includes("follow-up paper"),
+            ))
+            const catalogToolMessage = chatRequests[1].body.messages.find(message =>
+                message.role === "tool" && message.tool_call_id === "call_inspect",
+            )
+            assert.ok(catalogToolMessage, "the second round should receive the catalog tool result")
+            const catalogResult = JSON.parse(catalogToolMessage.content)
+            assert.equal(catalogResult.ok, true)
+            assert.equal(catalogResult.counts.profiles, 4)
+            const invalidFeedback = chatRequests[2].body.messages.find(message =>
+                message.role === "tool" && message.tool_call_id === "call_submit_bad",
+            )
+            assert.ok(invalidFeedback, "the third round should receive the invalid submit result")
+            assert.match(invalidFeedback.content, /does not match any record|profile:missing/)
+
+            const editor = mainPage.getByLabel(/Candidate dataset \(editable JSON\)/)
+            const candidateText = await editor.inputValue()
+            const candidate = JSON.parse(candidateText)
+            const candidateArticle = candidate.articles.find(item => item.id === "article:ai-followup")
+            assert.ok(candidateArticle, "the candidate should contain the new article")
+            assert.deepEqual(candidateArticle.profiles, ["profile:ai-followup"])
+            assert.deepEqual(candidateArticle.entityTags, ["object:transformer"])
+            assert.deepEqual(
+                candidate.profiles.find(item => item.id === "profile:ai-followup").citations,
+                ["profile:p3"],
+            )
+
+            // The in-memory draft should survive leaving and re-entering the page.
+            await mainPage.getByRole("tab", { name: "Settings", exact: true }).click()
+            await mainPage.getByRole("heading", { name: "Settings" }).waitFor()
+            await mainPage.getByRole("tab", { name: "Import/Export", exact: true }).click()
+            await mainPage.getByRole("heading", { name: "Import / Export" }).waitFor()
+            await mainPage.getByRole("tab", { name: "AI Ingest", exact: true }).click()
+            await mainPage.getByRole("heading", { name: "AI Ingest agent" }).waitFor()
+            const restoredEditor = mainPage.getByLabel(/Candidate dataset \(editable JSON\)/)
+            await restoredEditor.waitFor()
+            const restoredCandidate = JSON.parse(await restoredEditor.inputValue())
+            const restoredArticle = restoredCandidate.articles.find(item => item.id === "article:ai-followup")
+            assert.ok(restoredArticle, "the candidate draft should be restored after navigation")
+
+            // Simulate the human review step: change the title, then send the
+            // edited candidate to the Import tab (still no automatic write).
+            restoredArticle.title = "AI Follow-up (human edited)"
+            const editedText = JSON.stringify(restoredCandidate, null, 2)
+            await restoredEditor.fill(editedText)
+            await mainPage.getByRole("button", { name: "Send to Import", exact: true }).click()
+            await mainPage.getByRole("heading", { name: "Import a dataset" }).waitFor()
+            const importEditor = mainPage.getByLabel("Dataset content (JSON or YAML)")
+            await mainPage.waitForFunction(
+                (element) => element
+                    && element.value.includes("AI Follow-up (human edited)")
+                    && element.value.includes("profile:ai-followup"),
+                await importEditor.elementHandle(),
+            )
+
+            await mainPage.getByRole("button", { name: "Validate & Preview", exact: true }).click()
+            await mainPage.getByText("Records in file: 2").waitFor()
+            await mainPage.getByText(/Dataset is valid/).waitFor()
+            await mainPage.getByRole("button", { name: "Apply Import", exact: true }).click()
+            await mainPage.getByText("Import completed.").waitFor()
+
+            const finalState = await mainPage.evaluate(async () => {
+                const exported = await window.dataset.exportData({ format: "json" })
+                const data = JSON.parse(exported.text)
+                return {
+                    article: data.articles.find(item => item.id === "article:ai-followup"),
+                    profile: data.profiles.find(item => item.id === "profile:ai-followup"),
+                    summary: exported.summary,
+                }
+            })
+            assert.equal(finalState.article.title, "AI Follow-up (human edited)")
+            assert.deepEqual(finalState.article.profiles, ["profile:ai-followup"])
+            assert.deepEqual(finalState.article.entityTags, ["object:transformer"])
+            assert.deepEqual(finalState.profile.citations, ["profile:p3"])
+
+            await close()
+        })
+    } finally {
+        await provider.close()
+    }
 
     console.log("Electron E2E passed")
 }

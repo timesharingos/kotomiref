@@ -48,8 +48,7 @@ function compactProfile(record) {
  * A compact catalog intended for LLM context: ids plus just enough display
  * information to choose existing objects for merge-mode references.
  */
-function buildLibraryCatalog(db) {
-    const { data } = exportDataset(db)
+function buildCatalogFromExportData(data) {
     const catalog = {
         format: "kotomiref.library-catalog",
         formatVersion: "1.0",
@@ -88,7 +87,13 @@ function buildLibraryCatalog(db) {
     }
 }
 
+function buildLibraryCatalog(db) {
+    const { data } = exportDataset(db)
+    return buildCatalogFromExportData(data)
+}
+
 module.exports = {
     buildLibraryTargets,
     buildLibraryCatalog,
+    buildCatalogFromExportData,
 }

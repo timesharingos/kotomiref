@@ -47,7 +47,7 @@ function IndexPage() {
     },
     {
       title: 'Import/Export',
-      description: 'Exchange LLM/AI4S datasets as JSON or YAML',
+      description: 'Exchange LLM/AI4S datasets or let an AI agent draft an incremental import',
       icon: <ImportExportIcon sx={{ fontSize: 48, color: 'success.main' }} />,
       path: '/import-export'
     },

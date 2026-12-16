@@ -292,6 +292,84 @@ interface DatasetCatalogResult {
   error?: string;
 }
 
+interface LlmPublicConfig {
+  protocol: 'openai-compatible';
+  baseUrl: string;
+  model: string;
+  maxToolRounds: number;
+  hasApiKey: boolean;
+  encryptionAvailable: boolean;
+  configured: boolean;
+}
+
+interface LlmConfigResult {
+  success: boolean;
+  config?: LlmPublicConfig;
+  warning?: string | null;
+  error?: string;
+}
+
+interface LlmTestConnectionResult {
+  success: boolean;
+  ok?: boolean;
+  models?: string[];
+  modelCount?: number;
+  error?: string;
+}
+
+interface LlmSourceFileResult {
+  success: boolean;
+  canceled?: boolean;
+  name?: string;
+  format?: string;
+  text?: string;
+  characters?: number;
+  truncated?: boolean;
+  error?: string;
+}
+
+interface LlmProgressEvent {
+  runId?: string;
+  kind: 'assistant' | 'tool_call' | 'tool_result' | 'submitted' | 'error' | 'cancelled';
+  round?: number;
+  callId?: string;
+  name?: string;
+  argsPreview?: string;
+  ok?: boolean;
+  summary?: string;
+  content?: string;
+  message?: string;
+}
+
+interface LlmUsage {
+  prompt_tokens: number;
+  completion_tokens: number;
+  total_tokens: number;
+}
+
+interface LlmRunOptions {
+  runId: string;
+  task: string;
+  sourceText: string;
+  attachments: Array<{ name: string; text: string }>;
+  formatPrompt: string;
+}
+
+interface LlmRunResult {
+  success: boolean;
+  runId?: string;
+  dataset?: Record<string, unknown>;
+  text?: string;
+  summary?: DatasetSummary | null;
+  warnings?: DatasetErrorItem[];
+  trace?: LlmProgressEvent[];
+  rounds?: number;
+  usage?: LlmUsage | null;
+  durationMs?: number;
+  error?: string;
+  cancelled?: boolean;
+}
+
 interface Article {
   id: string;
   artTitle: string;
@@ -432,6 +510,22 @@ declare global {
       }) => Promise<DatasetPreviewResult>;
       getSample: () => Promise<DatasetSampleResult>;
       getCatalog: () => Promise<DatasetCatalogResult>;
+    };
+    llm: {
+      getConfig: () => Promise<{ success: boolean; config?: LlmPublicConfig; error?: string }>;
+      saveConfig: (config: {
+        baseUrl?: string;
+        model?: string;
+        apiKey?: string;
+        clearApiKey?: boolean;
+        maxToolRounds?: number;
+      }) => Promise<LlmConfigResult>;
+      testConnection: () => Promise<LlmTestConnectionResult>;
+      chooseSourceFile: () => Promise<LlmSourceFileResult>;
+      run: (options: LlmRunOptions) => Promise<LlmRunResult>;
+      cancel: (runId: string) => Promise<{ success: boolean; error?: string }>;
+      onProgress: (callback: (event: LlmProgressEvent) => void) => void;
+      offProgress: () => void;
     };
   }
 }
