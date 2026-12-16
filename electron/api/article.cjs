@@ -13,6 +13,21 @@ function queryAttributeByType(db, node, attributeTypeId) {
     return null
 }
 
+function getRelationAttributeValue(db, relation, attributeTypeId) {
+    for (const attributeId of relation.attributes) {
+        const attribute = db.attrops.queryAttrById(attributeId)
+        if (attribute && attribute.type === attributeTypeId) return attribute.value
+    }
+    return null
+}
+
+function deleteRelationWithAttributes(db, relation) {
+    for (const attributeId of relation.attributes) {
+        db.attrops.deleteAttr(attributeId)
+    }
+    db.relops.deleteRel(relation.id)
+}
+
 function resolveReferenceRole(reference, primaryRefEntry, oldInfo) {
     if (reference.refNo === primaryRefEntry) return "self"
     if (reference.role === "self" || reference.role === "cited") return reference.role
@@ -21,11 +36,6 @@ function resolveReferenceRole(reference, primaryRefEntry, oldInfo) {
 }
 
 function getReferenceInfo(db, referenceNode) {
-    const roleAttribute = queryAttributeByType(
-        db,
-        referenceNode,
-        articleType.AttributeRefRole.instance.id,
-    )
     const profileAttribute = queryAttributeByType(
         db,
         referenceNode,
@@ -37,7 +47,6 @@ function getReferenceInfo(db, referenceNode) {
         articleType.AttributeRefNo.instance.id,
     )
     return {
-        role: roleAttribute ? String(roleAttribute.value) : null,
         profileId: profileAttribute ? String(profileAttribute.value) : null,
         refNo: refNoAttribute ? Number(refNoAttribute.value) : null,
     }
@@ -160,7 +169,7 @@ function deleteSignatureIfUnused(db, signatureId) {
     db.relops.deleteRelsByFromId(signatureType.SignatureAffiliation.instance.id, signatureId)
 }
 
-function getReferencePayload(db, refNode) {
+function getReferencePayload(db, refNode, role) {
     const refAttrs = refNode.attributes.map(attrId => db.attrops.queryAttrById(attrId))
     const sigRels = db.relops.queryRelsByFromId(articleType.RefSignature.instance.id, refNode.id)
     const signatures = sigRels.map((sigRel, index) => {
@@ -192,8 +201,8 @@ function getReferencePayload(db, refNode) {
 
     return {
         id: refNode.id,
-        profileId: refAttrs[12]?.value || "",
-        role: refAttrs[11]?.value || "cited",
+        profileId: refAttrs[11]?.value || "",
+        role: role || "cited",
         refNo: refAttrs[0]?.value || 0,
         refIndex: refAttrs[1]?.value || "",
         refTitle: refAttrs[2]?.value || "",
@@ -231,7 +240,12 @@ function registerArticleHandlers() {
                     const refRels = db.relops.queryRelsByFromId(refEntryType.id, node.id)
                     const references = refRels.map(rel => {
                         const refNode = db.nodeops.queryNodeById(rel.to)
-                        return refNode ? getReferencePayload(db, refNode) : null
+                        const role = getRelationAttributeValue(
+                            db,
+                            rel,
+                            articleType.AttributeRefEntryRole.instance.id,
+                        )
+                        return refNode ? getReferencePayload(db, refNode, role) : null
                     }).filter(ref => ref !== null)
 
                     // Get entity tags
@@ -278,7 +292,12 @@ function registerArticleHandlers() {
                 const refRels = db.relops.queryRelsByFromId(refEntryType.id, node.id)
                 const references = refRels.map(rel => {
                     const refNode = db.nodeops.queryNodeById(rel.to)
-                    return refNode ? getReferencePayload(db, refNode) : null
+                    const role = getRelationAttributeValue(
+                        db,
+                        rel,
+                        articleType.AttributeRefEntryRole.instance.id,
+                    )
+                    return refNode ? getReferencePayload(db, refNode, role) : null
                 }).filter(ref => ref !== null)
 
                 // Get entity tags
@@ -397,10 +416,6 @@ function registerArticleHandlers() {
                                 articleType.AttributeRefAbstract.instance.id,
                                 ref.refAbs || ""
                             )
-                            const refRoleAttr = new kg_interface.AttributeInstance(
-                                articleType.AttributeRefRole.instance.id,
-                                role
-                            )
                             const refProfileIdAttr = new kg_interface.AttributeInstance(
                                 articleType.AttributeRefProfileId.instance.id,
                                 profileId
@@ -418,7 +433,6 @@ function registerArticleHandlers() {
                             db.attrops.mergeAttr(refEndPageAttr.toDb())
                             db.attrops.mergeAttr(refDoiAttr.toDb())
                             db.attrops.mergeAttr(refAbsAttr.toDb())
-                            db.attrops.mergeAttr(refRoleAttr.toDb())
                             db.attrops.mergeAttr(refProfileIdAttr.toDb())
 
                             // Create reference node
@@ -428,17 +442,22 @@ function registerArticleHandlers() {
                                     refNoAttr.id, refIndexAttr.id, refTitleAttr.id,
                                     refPublicationAttr.id, refYearAttr.id, refVolumeAttr.id, refIssueAttr.id,
                                     refStartPageAttr.id, refEndPageAttr.id, refDoiAttr.id, refAbsAttr.id,
-                                    refRoleAttr.id, refProfileIdAttr.id
+                                    refProfileIdAttr.id
                                 ],
                                 `${artTitle}_ref_${ref.refNo}`
                             )
                             db.nodeops.mergeNode(refNode.toDb())
 
                             // Create article-reference relation
+                            const refEntryRoleAttr = new kg_interface.AttributeInstance(
+                                articleType.AttributeRefEntryRole.instance.id,
+                                role
+                            )
+                            db.attrops.mergeAttr(refEntryRoleAttr.toDb())
                             const articleRefRel = new kg_interface.Rel(
                                 refEntryType.id,
                                 `${articleNode.id}_refEntry_${refNode.id}`,
-                                [],
+                                [refEntryRoleAttr.id],
                                 articleNode.id,
                                 refNode.id
                             )
@@ -558,7 +577,14 @@ function registerArticleHandlers() {
                     for (const rel of oldRefRels) {
                         const oldNode = db.nodeops.queryNodeById(rel.to)
                         if (!oldNode) continue
-                        const info = getReferenceInfo(db, oldNode)
+                        const info = {
+                            ...getReferenceInfo(db, oldNode),
+                            role: getRelationAttributeValue(
+                                db,
+                                rel,
+                                articleType.AttributeRefEntryRole.instance.id,
+                            ),
+                        }
                         oldReferenceInfo.set(oldNode.id, info)
                     }
                     for (const rel of oldRefRels) {
@@ -578,7 +604,7 @@ function registerArticleHandlers() {
                             }
                             db.nodeops.deleteNode(rel.to)
                         }
-                        db.relops.deleteRel(rel.id)
+                        deleteRelationWithAttributes(db, rel)
                     }
 
                     // Create new references (same logic as add)
@@ -636,10 +662,6 @@ function registerArticleHandlers() {
                                 articleType.AttributeRefAbstract.instance.id,
                                 ref.refAbs || ""
                             )
-                            const refRoleAttr = new kg_interface.AttributeInstance(
-                                articleType.AttributeRefRole.instance.id,
-                                role
-                            )
                             const refProfileIdAttr = new kg_interface.AttributeInstance(
                                 articleType.AttributeRefProfileId.instance.id,
                                 profileId
@@ -657,7 +679,6 @@ function registerArticleHandlers() {
                             db.attrops.mergeAttr(refEndPageAttr.toDb())
                             db.attrops.mergeAttr(refDoiAttr.toDb())
                             db.attrops.mergeAttr(refAbsAttr.toDb())
-                            db.attrops.mergeAttr(refRoleAttr.toDb())
                             db.attrops.mergeAttr(refProfileIdAttr.toDb())
 
                             // Create reference node
@@ -667,7 +688,7 @@ function registerArticleHandlers() {
                                     refNoAttr.id, refIndexAttr.id, refTitleAttr.id,
                                     refPublicationAttr.id, refYearAttr.id, refVolumeAttr.id, refIssueAttr.id,
                                     refStartPageAttr.id, refEndPageAttr.id, refDoiAttr.id, refAbsAttr.id,
-                                    refRoleAttr.id, refProfileIdAttr.id
+                                    refProfileIdAttr.id
                                 ],
                                 `${artTitle}_ref_${ref.refNo}`
                             )
@@ -677,10 +698,15 @@ function registerArticleHandlers() {
                             const refNodeId = refNodeData.id
 
                             // Create article-reference relation
+                            const refEntryRoleAttr = new kg_interface.AttributeInstance(
+                                articleType.AttributeRefEntryRole.instance.id,
+                                role
+                            )
+                            db.attrops.mergeAttr(refEntryRoleAttr.toDb())
                             const articleRefRel = new kg_interface.Rel(
                                 refEntryType.id,
                                 `${id}_refEntry_${refNodeId}`,
-                                [],
+                                [refEntryRoleAttr.id],
                                 id,
                                 refNodeId
                             )
@@ -779,7 +805,7 @@ function registerArticleHandlers() {
                             }
                             db.nodeops.deleteNode(rel.to)
                         }
-                        db.relops.deleteRel(rel.id)
+                        deleteRelationWithAttributes(db, rel)
                     }
 
                     // Delete entity tag relations

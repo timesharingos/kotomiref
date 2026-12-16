@@ -1,10 +1,10 @@
 const kg_interface = require("../../kg/interface.cjs")
 const articleType = require("../../kg/reftype/article.cjs")
 const signatureType = require("../../kg/reftype/signature.cjs")
+const { primitive, AttrReq } = require("../../kg/predefine.cjs")
 const { signatureKey, newProfileId } = require("../../kg/identity.cjs")
 const {
     CURRENT_STATE_VERSION,
-    STATE_VERSION_KEY,
     createMetaTable,
     readStateVersion,
     writeStateVersion,
@@ -12,8 +12,15 @@ const {
 } = require("./stateversion.cjs")
 
 const MIGRATION_TABLE = "schema_migration"
-const REFERENCE_ROLE_ATTR_ID = articleType.AttributeRefRole.instance.id
 const REFERENCE_PROFILE_ID_ATTR_ID = articleType.AttributeRefProfileId.instance.id
+const ARTICLE_REF_ENTRY_ROLE_ATTR_ID = articleType.AttributeRefEntryRole.instance.id
+// Type id used by the previous 0.2.0-20261216 build, which stored the role on
+// Reference. Kept only so databases migrated by that build can be repaired.
+const LEGACY_REFERENCE_ROLE_ATTR_ID = new kg_interface.Attribute(
+    AttrReq.optional.value,
+    "refRole",
+    primitive.StringType.instance.id,
+).id
 
 function ensureMigrationTable(db) {
     db.prepare(`
@@ -42,13 +49,20 @@ function getNode(db, id) {
     return db.prepare("SELECT * FROM node WHERE id = ?").get(id) ?? null
 }
 
-function findAttributeByType(db, node, attributeTypeId) {
-    const attributeIds = JSON.parse(node.attr)
+function findAttributeInIds(db, attributeIds, attributeTypeId) {
     for (const attributeId of attributeIds) {
         const row = db.prepare("SELECT * FROM attribute WHERE id = ?").get(attributeId)
         if (row && row.type === attributeTypeId) return row
     }
     return null
+}
+
+function findAttributeByType(db, node, attributeTypeId) {
+    return findAttributeInIds(db, JSON.parse(node.attr), attributeTypeId)
+}
+
+function findRelationAttributeByType(db, relation, attributeTypeId) {
+    return findAttributeInIds(db, JSON.parse(relation.attr), attributeTypeId)
 }
 
 function addAttribute(db, attributeTypeId, value) {
@@ -68,6 +82,18 @@ function ensureNodeAttribute(db, node, attributeTypeId, value) {
     attributeIds.push(attribute.id)
     node.attr = JSON.stringify(attributeIds)
     db.prepare("UPDATE node SET attr = ? WHERE id = ?").run(node.attr, node.id)
+    return attribute.id
+}
+
+function ensureRelationAttribute(db, relation, attributeTypeId, value) {
+    const existing = findRelationAttributeByType(db, relation, attributeTypeId)
+    if (existing) return existing.id
+
+    const attribute = addAttribute(db, attributeTypeId, value)
+    const attributeIds = JSON.parse(relation.attr)
+    attributeIds.push(attribute.id)
+    relation.attr = JSON.stringify(attributeIds)
+    db.prepare("UPDATE rel SET attr = ? WHERE id = ?").run(relation.attr, relation.id)
     return attribute.id
 }
 
@@ -190,46 +216,96 @@ function deleteSignatureNode(db, signatureId) {
 
 function migrateReferenceAttributes(db) {
     const referenceTypeId = articleType.Reference.instance.id
-    const articleReferenceRelTypeId = articleType.ArticleRefEntry.instance.id
-    const primaryRefAttrTypeId = articleType.AttributeArtPrimaryRefEntry.instance.id
-    const refNoAttrTypeId = articleType.AttributeRefNo.instance.id
 
     const references = db.prepare(
         "SELECT * FROM node WHERE type = ? ORDER BY rowid",
     ).all(referenceTypeId)
 
     for (const reference of references) {
-        let roleAttribute = findAttributeByType(db, reference, REFERENCE_ROLE_ATTR_ID)
-        if (!roleAttribute) {
-            const refNoAttribute = findAttributeByType(db, reference, refNoAttrTypeId)
-            const refNo = refNoAttribute ? Number(refNoAttribute.raw) : null
-
-            let role = "cited"
-            if (refNo !== null) {
-                const articleRels = db.prepare(
-                    "SELECT fromid FROM rel WHERE type = ? AND toid = ?",
-                ).all(articleReferenceRelTypeId, reference.id)
-                for (const articleRel of articleRels) {
-                    const article = getNode(db, articleRel.fromid)
-                    if (!article) continue
-                    const primaryAttribute = findAttributeByType(
-                        db,
-                        article,
-                        primaryRefAttrTypeId,
-                    )
-                    if (primaryAttribute && Number(primaryAttribute.raw) === refNo) {
-                        role = "self"
-                        break
-                    }
-                }
-            }
-
-            ensureNodeAttribute(db, reference, REFERENCE_ROLE_ATTR_ID, role)
-        }
-
         if (!findAttributeByType(db, reference, REFERENCE_PROFILE_ID_ATTR_ID)) {
             ensureNodeAttribute(db, reference, REFERENCE_PROFILE_ID_ATTR_ID, newProfileId())
         }
+    }
+}
+
+function deriveArticleReferenceRole(db, articleReferenceRelation) {
+    const reference = getNode(db, articleReferenceRelation.toid)
+    const legacyRoleAttribute = reference
+        ? findAttributeByType(db, reference, LEGACY_REFERENCE_ROLE_ATTR_ID)
+        : null
+    if (legacyRoleAttribute) {
+        const legacyRole = String(legacyRoleAttribute.raw)
+        if (legacyRole === "self" || legacyRole === "cited") return legacyRole
+    }
+
+    const article = getNode(db, articleReferenceRelation.fromid)
+    if (!article || !reference) return "cited"
+
+    const primaryAttribute = findAttributeByType(
+        db,
+        article,
+        articleType.AttributeArtPrimaryRefEntry.instance.id,
+    )
+    const refNoAttribute = findAttributeByType(
+        db,
+        reference,
+        articleType.AttributeRefNo.instance.id,
+    )
+    if (
+        primaryAttribute &&
+        refNoAttribute &&
+        Number(primaryAttribute.raw) === Number(refNoAttribute.raw)
+    ) {
+        return "self"
+    }
+    return "cited"
+}
+
+function migrateArticleReferenceRoles(db) {
+    const articleReferenceRelTypeId = articleType.ArticleRefEntry.instance.id
+    const relations = db.prepare(
+        "SELECT * FROM rel WHERE type = ? ORDER BY rowid",
+    ).all(articleReferenceRelTypeId)
+
+    for (const relation of relations) {
+        if (findRelationAttributeByType(db, relation, ARTICLE_REF_ENTRY_ROLE_ATTR_ID)) continue
+        ensureRelationAttribute(
+            db,
+            relation,
+            ARTICLE_REF_ENTRY_ROLE_ATTR_ID,
+            deriveArticleReferenceRole(db, relation),
+        )
+    }
+
+    // Remove the obsolete role attribute from Reference nodes after copying it
+    // onto the ArticleRefEntry relation.
+    const references = db.prepare(
+        "SELECT * FROM node WHERE type = ? ORDER BY rowid",
+    ).all(articleType.Reference.instance.id)
+    for (const reference of references) {
+        const attributeIds = JSON.parse(reference.attr)
+        const keptAttributeIds = []
+        let removed = false
+        for (const attributeId of attributeIds) {
+            const row = db.prepare("SELECT type FROM attribute WHERE id = ?").get(attributeId)
+            if (row && row.type === LEGACY_REFERENCE_ROLE_ATTR_ID) {
+                db.prepare("DELETE FROM attribute WHERE id = ?").run(attributeId)
+                removed = true
+            } else {
+                keptAttributeIds.push(attributeId)
+            }
+        }
+        if (removed) {
+            db.prepare("UPDATE node SET attr = ? WHERE id = ?")
+                .run(JSON.stringify(keptAttributeIds), reference.id)
+        }
+    }
+
+    const remainingLegacyAttributes = db.prepare(
+        "SELECT COUNT(*) AS count FROM attribute WHERE type = ?",
+    ).get(LEGACY_REFERENCE_ROLE_ATTR_ID).count
+    if (remainingLegacyAttributes === 0) {
+        db.prepare("DELETE FROM type WHERE id = ?").run(LEGACY_REFERENCE_ROLE_ATTR_ID)
     }
 }
 
@@ -291,16 +367,26 @@ function migrateCanonicalSignatures(db) {
 function migrateTo_0_2_0_20261216(db) {
     // New profile fields are stored as KG attributes, so their type rows must
     // exist before any Reference node is updated.
-    upsertType(db, articleType.AttributeRefRole.instance)
     upsertType(db, articleType.AttributeRefProfileId.instance)
+    upsertType(db, articleType.AttributeRefEntryRole.instance)
+    upsertType(db, articleType.Reference.instance)
+    upsertType(db, articleType.ArticleRefEntry.instance)
 
     migrateReferenceAttributes(db)
+    migrateArticleReferenceRoles(db)
     migrateCanonicalSignatures(db)
 }
 
 const MIGRATIONS = [
     {
         id: "0.2.0-20261216.profile-signature-model",
+        version: CURRENT_STATE_VERSION,
+        up: migrateTo_0_2_0_20261216,
+    },
+    {
+        // Databases migrated by the previous 0.2.0-20261216 build stored the
+        // role on Reference. This step moves it to ArticleRefEntry.
+        id: "0.2.0-20261216.role-on-article-ref-entry",
         version: CURRENT_STATE_VERSION,
         up: migrateTo_0_2_0_20261216,
     },

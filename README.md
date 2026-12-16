@@ -63,4 +63,4 @@ The database stores its data model version in the `meta` table (`stateversion`) 
 - a database already stamped with the target version but missing a migration ledger entry is repaired by running the unrecorded migration;
 - a database newer than the app is rejected.
 
-The `0.2.0-20261216` migration adds Reference profile fields (`refRole`, `refProfileId`) and canonicalizes reusable Signature nodes. Migration code and tests live under `electron/db/sqlite/`.
+The `0.2.0-20261216` migration adds the stable Reference profile id (`refProfileId`), stores the self/cited role on the `ArticleRefEntry` relation (`refEntryRole`), and canonicalizes reusable Signature nodes. Migration code and tests live under `electron/db/sqlite/`.

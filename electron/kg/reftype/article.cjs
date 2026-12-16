@@ -174,17 +174,17 @@ class AttributeRefAbstract extends kg_interface.Attribute {
     static get instance(){return AttributeRefAbstract.#instance}
 }
 
-class AttributeRefRole extends kg_interface.Attribute {
+class AttributeRefEntryRole extends kg_interface.Attribute {
     static #first_create = true
-    static #instance = new AttributeRefRole()
+    static #instance = new AttributeRefEntryRole()
     constructor(){
-        if(!AttributeRefRole.#first_create){
-            throw new TypeError("AttributeRefRole is not constructable, use AttributeRefRole.instance instead.")
+        if(!AttributeRefEntryRole.#first_create){
+            throw new TypeError("AttributeRefEntryRole is not constructable, use AttributeRefEntryRole.instance instead.")
         }
-        AttributeRefRole.#first_create = false
-        super(AttrReq.optional.value, "refRole", primitive.StringType.instance.id)
+        AttributeRefEntryRole.#first_create = false
+        super(AttrReq.optional.value, "refEntryRole", primitive.StringType.instance.id)
     }
-    static get instance(){return AttributeRefRole.#instance}
+    static get instance(){return AttributeRefEntryRole.#instance}
 }
 
 class AttributeRefProfileId extends kg_interface.Attribute {
@@ -225,7 +225,7 @@ class Reference extends kg_interface.Concept{
                 AttributeRefNo.instance.id, AttributeRefIndex.instance.id, AttributeRefTitle.instance.id,
                 AttributeRefPublication.instance.id, AttributeRefYear.instance.id, AttributeRefVolume.instance.id, AttributeRefIssue.instance.id,
                 AttributeRefStartPage.instance.id, AttributeRefEndPage.instance.id, AttributeRefDoi.instance.id,
-                AttributeRefAbstract.instance.id, AttributeRefRole.instance.id, AttributeRefProfileId.instance.id
+                AttributeRefAbstract.instance.id, AttributeRefProfileId.instance.id
             ],
             "reference"
         )
@@ -245,7 +245,12 @@ class ArticleRefEntry extends kg_interface.InstanceRel{
             throw new TypeError("ArticleRefEntry is not constructable, use ArticleRefEntry.instance instead.")
         }
         ArticleRefEntry.#first_create = false
-        super("articleRefEntry", Article.instance.id, Reference.instance.id)
+        super(
+            "articleRefEntry",
+            Article.instance.id,
+            Reference.instance.id,
+            [AttributeRefEntryRole.instance.id]
+        )
     }
     static get instance(){return ArticleRefEntry.#instance}
 }
@@ -293,7 +298,7 @@ module.exports = {
     AttributeRefNo, AttributeRefIndex, AttributeRefTitle,
     AttributeRefPublication, AttributeRefYear, AttributeRefVolume, AttributeRefIssue,
     AttributeRefStartPage, AttributeRefEndPage, AttributeRefDoi,
-    AttributeRefAbstract, AttributeRefRole, AttributeRefProfileId,
+    AttributeRefAbstract, AttributeRefProfileId, AttributeRefEntryRole,
     Article, Reference,
     ArticleRefEntry, ArticleContrib, ArticleTag, RefSignature
 }

@@ -1,5 +1,10 @@
 const { createTables } = require("./init.cjs")
-const { runMigrations, MIGRATIONS, MIGRATION_TABLE } = require("./migrations.cjs")
+const {
+    runMigrations,
+    MIGRATIONS,
+    MIGRATION_TABLE,
+    ensureMigrationTable,
+} = require("./migrations.cjs")
 const {
     CURRENT_STATE_VERSION,
     readStateVersion,
@@ -7,7 +12,14 @@ const {
 } = require("./stateversion.cjs")
 const articleType = require("../../kg/reftype/article.cjs")
 const signatureType = require("../../kg/reftype/signature.cjs")
+const { primitive, AttrReq } = require("../../kg/predefine.cjs")
 const kg_interface = require("../../kg/interface.cjs")
+
+const legacyReferenceRoleType = new kg_interface.Attribute(
+    AttrReq.optional.value,
+    "refRole",
+    primitive.StringType.instance.id,
+)
 
 function openMemoryDatabase() {
     try {
@@ -86,6 +98,27 @@ function findAttributeByType(db, nodeId, attributeTypeId) {
         if (row && row.type === attributeTypeId) return row
     }
     return null
+}
+
+function findRelationAttributeByType(db, relationTypeId, fromId, toId, attributeTypeId) {
+    const relations = db.prepare(
+        "SELECT * FROM rel WHERE type = ? AND fromid = ? AND toid = ? ORDER BY rowid",
+    ).all(relationTypeId, fromId, toId)
+    for (const relation of relations) {
+        for (const attributeId of JSON.parse(relation.attr)) {
+            const row = db.prepare("SELECT * FROM attribute WHERE id = ?").get(attributeId)
+            if (row && row.type === attributeTypeId) return row
+        }
+    }
+    return null
+}
+
+function appendNodeAttribute(db, nodeId, attributeId) {
+    const node = db.prepare("SELECT attr FROM node WHERE id = ?").get(nodeId)
+    const attributeIds = JSON.parse(node.attr)
+    attributeIds.push(attributeId)
+    db.prepare("UPDATE node SET attr = ? WHERE id = ?")
+        .run(JSON.stringify(attributeIds), nodeId)
 }
 
 function createLegacyArticle(db) {
@@ -211,18 +244,22 @@ describe("stateversion migrations", () => {
     })
 
     test("assigns self/cited roles and stable profile ids", () => {
-        const { primaryReferenceId, citedReferenceId } = createLegacyDatabase(db)
+        const { articleId, primaryReferenceId, citedReferenceId } = createLegacyDatabase(db)
         runMigrations(db)
 
-        const primaryRole = findAttributeByType(
+        const primaryRole = findRelationAttributeByType(
             db,
+            articleType.ArticleRefEntry.instance.id,
+            articleId,
             primaryReferenceId,
-            articleType.AttributeRefRole.instance.id,
+            articleType.AttributeRefEntryRole.instance.id,
         )
-        const citedRole = findAttributeByType(
+        const citedRole = findRelationAttributeByType(
             db,
+            articleType.ArticleRefEntry.instance.id,
+            articleId,
             citedReferenceId,
-            articleType.AttributeRefRole.instance.id,
+            articleType.AttributeRefEntryRole.instance.id,
         )
         const primaryProfileId = findAttributeByType(
             db,
@@ -240,6 +277,10 @@ describe("stateversion migrations", () => {
         expect(primaryProfileId.raw).toMatch(/^profile_/)
         expect(citedProfileId.raw).toMatch(/^profile_/)
         expect(primaryProfileId.raw).not.toBe(citedProfileId.raw)
+        expect(
+            db.prepare("SELECT COUNT(*) AS count FROM type WHERE id = ?")
+                .get(legacyReferenceRoleType.id).count,
+        ).toBe(0)
     })
 
     test("reuses canonical signatures across references", () => {
@@ -321,24 +362,92 @@ describe("stateversion migrations", () => {
     })
 
     test("runs the target migration when stateversion matches but ledger is missing", () => {
-        const { primaryReferenceId } = createLegacyDatabase(db, CURRENT_STATE_VERSION)
+        const { articleId, primaryReferenceId } = createLegacyDatabase(
+            db,
+            CURRENT_STATE_VERSION,
+        )
         expect(
             db.prepare(
                 "SELECT name FROM sqlite_master WHERE type = 'table' AND name = ?",
             ).get(MIGRATION_TABLE),
         ).toBeUndefined()
         expect(
-            findAttributeByType(db, primaryReferenceId, articleType.AttributeRefRole.instance.id),
+            findRelationAttributeByType(
+                db,
+                articleType.ArticleRefEntry.instance.id,
+                articleId,
+                primaryReferenceId,
+                articleType.AttributeRefEntryRole.instance.id,
+            ),
         ).toBeNull()
 
         runMigrations(db)
 
         expect(
-            findAttributeByType(db, primaryReferenceId, articleType.AttributeRefRole.instance.id).raw,
+            findRelationAttributeByType(
+                db,
+                articleType.ArticleRefEntry.instance.id,
+                articleId,
+                primaryReferenceId,
+                articleType.AttributeRefEntryRole.instance.id,
+            ).raw,
         ).toBe("self")
         expect(db.prepare(
             `SELECT COUNT(*) AS count FROM ${MIGRATION_TABLE}`,
         ).get().count).toBe(MIGRATIONS.length)
+    })
+
+    test("moves a legacy reference role onto the ArticleRefEntry relation", () => {
+        const { articleId, primaryReferenceId, citedReferenceId } = createLegacyDatabase(
+            db,
+            CURRENT_STATE_VERSION,
+        )
+        insertType(db, legacyReferenceRoleType)
+        appendNodeAttribute(
+            db,
+            primaryReferenceId,
+            insertAttribute(db, legacyReferenceRoleType.id, "self"),
+        )
+        appendNodeAttribute(
+            db,
+            citedReferenceId,
+            insertAttribute(db, legacyReferenceRoleType.id, "cited"),
+        )
+
+        ensureMigrationTable(db)
+        db.prepare(
+            `INSERT INTO ${MIGRATION_TABLE} (id, version, applied_at) VALUES (?, ?, ?)`,
+        ).run(
+            "0.2.0-20261216.profile-signature-model",
+            CURRENT_STATE_VERSION,
+            new Date().toISOString(),
+        )
+
+        runMigrations(db)
+
+        expect(
+            findRelationAttributeByType(
+                db,
+                articleType.ArticleRefEntry.instance.id,
+                articleId,
+                primaryReferenceId,
+                articleType.AttributeRefEntryRole.instance.id,
+            ).raw,
+        ).toBe("self")
+        expect(
+            findRelationAttributeByType(
+                db,
+                articleType.ArticleRefEntry.instance.id,
+                articleId,
+                citedReferenceId,
+                articleType.AttributeRefEntryRole.instance.id,
+            ).raw,
+        ).toBe("cited")
+        expect(findAttributeByType(db, primaryReferenceId, legacyReferenceRoleType.id)).toBeNull()
+        expect(
+            db.prepare("SELECT COUNT(*) AS count FROM type WHERE id = ?")
+                .get(legacyReferenceRoleType.id).count,
+        ).toBe(0)
     })
 
     test.each(["0.0.0", "0.1.0-rc1"])("upgrades stateversion %s to the current target", (version) => {

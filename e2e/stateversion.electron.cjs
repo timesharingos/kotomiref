@@ -189,7 +189,7 @@ async function main() {
         assert.equal(
             queryOne(
                 dbPath,
-                "SELECT COUNT(*) AS count FROM type WHERE typename IN ('refRole', 'refProfileId')",
+                "SELECT COUNT(*) AS count FROM type WHERE typename IN ('refEntryRole', 'refProfileId')",
             ).count,
             2,
             "the profile fields must be seeded by the migration",
@@ -225,7 +225,7 @@ async function main() {
         assert.equal(
             queryOne(
                 dbPath,
-                "SELECT COUNT(*) AS count FROM type WHERE typename IN ('refRole', 'refProfileId')",
+                "SELECT COUNT(*) AS count FROM type WHERE typename IN ('refEntryRole', 'refProfileId')",
             ).count,
             2,
             "the ledger repair must add the profile field types",
@@ -400,6 +400,14 @@ async function main() {
                 "SELECT COUNT(DISTINCT a.raw) AS count FROM attribute a JOIN type t ON t.id = a.type WHERE t.typename = 'refProfileId'",
             ).count,
             3,
+        )
+        assert.equal(
+            queryOne(
+                dbPath,
+                "SELECT COUNT(*) AS count FROM attribute a JOIN type t ON t.id = a.type WHERE t.typename = 'refEntryRole'",
+            ).count,
+            3,
+            "ArticleRefEntry relations should keep one role attribute after update",
         )
     })
 
