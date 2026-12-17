@@ -2,6 +2,7 @@ import { Typography, Box } from '@mui/material'
 import Layout from '../Layout'
 import DatabaseConfigGroup from './settings/DatabaseConfigGroup'
 import LLMConfigGroup from './settings/LLMConfigGroup'
+import ExternalAIConfigGroup from './settings/ExternalAIConfigGroup'
 import DangerousOperationsGroup from './settings/DangerousOperationsGroup'
 
 function SettingPage() {
@@ -14,6 +15,7 @@ function SettingPage() {
 
         <DatabaseConfigGroup />
         <LLMConfigGroup />
+        <ExternalAIConfigGroup />
         <DangerousOperationsGroup />
       </Box>
     </Layout>

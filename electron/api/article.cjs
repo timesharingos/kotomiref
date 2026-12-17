@@ -4,6 +4,7 @@ const kg_interface = require("../kg/interface.cjs")
 const articleType = require("../kg/reftype/article.cjs")
 const signatureType = require("../kg/reftype/signature.cjs")
 const { signatureKey, newProfileId } = require("../kg/identity.cjs")
+const { registerIpcHandler } = require("./handlerRegistry.cjs")
 
 function queryAttributeByType(db, node, attributeTypeId) {
     for (const attributeId of node.attributes) {
@@ -394,6 +395,50 @@ function resolveCitationProfile(db, citation) {
         citation?.profileId || newProfileId(),
     )
     return created.id
+}
+
+function deleteProfileRecord(db, profileId) {
+    const profile = db.nodeops.queryNodeById(profileId)
+    if (!profile || profile.type !== articleType.Reference.instance.id) {
+        throw new Error("Profile not found")
+    }
+    const owned = db.relops.queryRelsByToId(articleType.ArticleRefEntry.instance.id, profileId)
+    if (owned.length > 0) {
+        throw new Error("Profile is still attached to an article; update the article instead")
+    }
+    const citedBy = db.relops.queryRelsByToId(articleType.ProfileCitation.instance.id, profileId)
+    if (citedBy.length > 0) {
+        throw new Error("Profile is still cited by another profile; remove that citation first")
+    }
+    db.dbops.begin()
+    try {
+        deleteProfileIfOrphan(db, profileId)
+        db.dbops.commit()
+    } catch (error) {
+        db.dbops.rollback()
+        throw error
+    }
+    return { success: true, id: profileId }
+}
+
+function deleteSignatureRecord(db, signatureId) {
+    const signature = db.nodeops.queryNodeById(signatureId)
+    if (!signature || signature.type !== signatureType.Signature.instance.id) {
+        throw new Error("Signature not found")
+    }
+    const usedBy = db.relops.queryRelsByToId(articleType.RefSignature.instance.id, signatureId)
+    if (usedBy.length > 0) {
+        throw new Error("Signature is still used by a profile; remove it from the profile first")
+    }
+    db.dbops.begin()
+    try {
+        deleteSignatureIfUnused(db, signatureId)
+        db.dbops.commit()
+    } catch (error) {
+        db.dbops.rollback()
+        throw error
+    }
+    return { success: true, id: signatureId }
 }
 
 function deleteProfileIfOrphan(db, profileId, visited = new Set()) {
@@ -799,7 +844,7 @@ function registerArticleHandlers() {
     })
 
     // Delete article
-    ipcMain.handle("article:delete", async (_ev, id) => {
+    registerIpcHandler("article:delete", async (_ev, id) => {
         try {
             return invokeDb((db) => {
                 db.dbops.begin()
@@ -862,4 +907,6 @@ module.exports = {
     getProfileCitations,
     getArticleSelfProfiles,
     getArticleProfilePayloads,
+    deleteProfileRecord,
+    deleteSignatureRecord,
 }

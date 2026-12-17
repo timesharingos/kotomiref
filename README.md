@@ -56,9 +56,12 @@ Switch to *Import/Export*. The *Export* tab produces a full-library snapshot as 
 ## Step10: Let an AI agent draft an incremental import
 Configure *Settings → LLM Provider (AI Ingest)* with an OpenAI-compatible base URL, a tool-calling model and an optional API key. Then open *Import/Export → AI Ingest*: describe the task, paste source material or attach local PDFs/text files, and run the agent. The agent can inspect the current library with read-only tools, read existing library articles, fetch public URLs/DOIs, validate its own candidate and submit it for review. It never writes to the database. Edit the candidate JSON, then use *Send to Import* for the normal validation/preview/confirmation flow.
 
+## Step11: Connect external AI clients
+Enable *Settings → External AI API*. The app then exposes an opt-in HTTP server (off by default, `127.0.0.1:38471`) with plain REST, MCP Streamable HTTP at `/mcp`, and an Agent Skill for Claude Code, Codex CLI and Gemini CLI. External AI brings its own model; it does not use the built-in LLM provider. Every request requires the Bearer token shown in Settings. Write access is off by default and controlled by independent switches: *Allow merge import*, *Allow record CRUD*, and *Allow deletes*. The Settings group also provides copyable MCP configurations, skill installation instructions, a skill bundle download, REST/OpenAPI links, and recent API activity; see the “External AI API” section below.
+
 # Testing
 
-- `npm test` runs the backend Jest tests, including SQLite schema upgrades, the database `stateversion`, dataset tools and the LLM agent loop. It sets `NODE_OPTIONS=--experimental-vm-modules` because PDF text extraction dynamically imports the ESM build of `pdfjs-dist`.
+- `npm test` runs the backend Jest tests, including SQLite schema upgrades, the database `stateversion`, dataset tools, the LLM agent loop, and the external AI API (config/token storage, REST/MCP server, record CRUD, skills, integration snippets and audit logs). It sets `NODE_OPTIONS=--experimental-vm-modules` because PDF text extraction dynamically imports the ESM build of `pdfjs-dist`.
 - `npm run test:e2e` builds the renderer and runs the Electron end-to-end test with Playwright. It launches the app against an isolated temporary `userData` directory and database, so it does not touch your real data.
 - `npm run test:all` runs both suites.
 
@@ -85,7 +88,7 @@ The `0.2.0-20261216` migration adds the stable Reference profile id (`refProfile
   - signature `profileWeightedCitedBy` (sum over its profiles) and `dedupCitedBy` (distinct citing works);
   - author `citedByCount`: sum of article counts over works where the author appears through signatures.
 
-The Electron E2E suite covers migration scenarios, profile/signature creation and reuse, per-profile citation entry/update, citation aggregation, the *Citations* page, dataset export/import through the *Import/Export* page (including an incremental merge that cites existing library profiles, entities, contributions and signatures), and the AI Ingest flow against a mock OpenAI-compatible provider (tool loop, live trace, validation retry, human edit and confirmed import).
+The Electron E2E suite covers migration scenarios, profile/signature creation and reuse, per-profile citation entry/update, citation aggregation, the *Citations* page, dataset export/import through the *Import/Export* page (including an incremental merge that cites existing library profiles, entities, contributions and signatures), the AI Ingest flow against a mock OpenAI-compatible provider (tool loop, live trace, validation retry, human edit and confirmed import), and the external AI API (Settings enablement, REST reads/writes, MCP tools, Skill/OpenAPI, write-switch gating, token rotation, audit activity and auto-start after relaunch).
 
 ## Dataset import/export format (LLM / AI4S)
 
@@ -115,3 +118,18 @@ The AI Ingest tab is an optional, human-reviewed agentic workflow built on the s
 - **Limits**: one agent run at a time; runs are single-run (no interactive multi-turn refinement); leaving the Import/Export page cancels an active run; PDF/HTML reading is text extraction, not layout/OCR; URL fetching may fail on paywalled or JavaScript-heavy publisher pages; very long inputs are truncated for the prompt. An agent run needs a model that supports tool/function calling.
 
 LLM provider settings and the encrypted key live in the Electron `userData` directory (`llm-config.json`, `llm-key.bin`) separately from the knowledge database; they are not part of a dataset export. Full implementation notes, tool descriptions and security boundaries are in `docs/ai-ingest.md`.
+
+## External AI API (REST · MCP · Agent Skills)
+
+The external API is an optional, main-process HTTP server for other AI clients. It is disabled by default, binds to `127.0.0.1:38471` by default, and is available only while the Kotomiref desktop app is running. It reuses the same library, dataset validator and transactions as the rest of the app; external AI brings its own model and does not consume the built-in LLM provider configuration.
+
+- **Transport and auth**: plain HTTP; no CORS and no TLS. Every REST, MCP, OpenAPI, skill and health request requires `Authorization: Bearer <token>`. The token is generated automatically, can be regenerated in Settings, is encrypted with Electron `safeStorage` (`extapi-token.bin`), and is only held in memory for the session when OS encryption is unavailable. Binding to `0.0.0.0` or a LAN interface exposes plain-HTTP traffic and the token; the Settings page warns about this. Use only a trusted network.
+- **Interfaces**:
+  - REST under `/api/v1` with an OpenAPI 3.1 document at `/api/v1/openapi.json` and library read/search/export/stats, source fetch/extract, dataset validate/import, single-record CRUD and MCP endpoints.
+  - MCP Streamable HTTP at `/mcp` (official `@modelcontextprotocol/server` SDK), serving both 2025-era stateless clients and the 2026-07-28 revision. Tools: `get_library_catalog`, `search_library`, `get_library_records`, `read_library_article`, `fetch_url`, `extract_source`, `get_library_stats`, `export_dataset`, `validate_dataset`, `import_dataset`, `list_records`, `create_record`, `update_record`, `delete_record`.
+  - Agent Skill files in `skills/kotomiref/` (`SKILL.md` plus REST, dataset-format and example references), served at `GET /api/v1/skill`. Settings can copy the config/install instructions or download a skill zip; MCP is the primary path and REST is the fallback.
+- **Write model**: reads and `validate_dataset` are always available. `import_dataset` / REST import is merge-only and requires *Allow merge import*. Single-record create/update (all seven model sections) requires *Allow record CRUD*; DELETE also requires *Allow deletes*. `replace` is not offered through the external API. Profiles and signatures still referenced by other records are rejected on delete instead of being force-deleted. Local article paths cannot be created or changed through the API; existing local paths may round-trip, and new/changed paths must be `http(s)` URLs. External writes reuse dataset validation, sidecar metadata/provenance and existing IPC CRUD handlers where applicable.
+- **Sources**: `fetch_url` uses the same SSRF-protected reader as AI Ingest (localhost/private addresses and redirects blocked, Crossref fallback for DOIs). File upload/extraction accepts PDF, TXT/Markdown, DOCX and HTML via multipart, raw body or JSON base64; files are temporary and never saved to the library.
+- **Audit**: requests and MCP tool calls are written as JSONL to `userData/extapi-audit.log` without tokens or request bodies; the Settings page shows recent activity and can open the log file.
+- **Persistence/scope**: server settings live in `userData/extapi-config.json`; the token and audit log live beside it. They are not part of dataset exports or the current data backup/restore. The server stops when the app exits and restarts on launch when enabled (after the database is initialized).
+- **Limits**: no replace mode, no browser/CORS access, no TLS, no stdio or legacy SSE MCP transport, no background/tray service, and no arbitrary local-file access. See `docs/external-api.md` for implementation notes and `skills/kotomiref/SKILL.md` for the agent-facing workflow.

@@ -3,6 +3,14 @@ const { SystemConfig } = require("../config/system.cjs")
 const config = require("../config/default.cjs")
 const { init_kg } = require("../kg/init.cjs")
 
+function notifyExternalApiDatabaseReady() {
+    try {
+        require("../extapi/runtime.cjs").notifyDatabaseReady()
+    } catch (error) {
+        console.error("Failed to notify external API of database readiness:", error)
+    }
+}
+
 /**
  * Register configuration IPC handlers
  * @param {Function} createWindow - Function to create main window
@@ -28,6 +36,7 @@ function registerConfigHandlers(createWindow) {
             // Initialize the system with new config (including database)
             config.init(configData.dbmode, configData.filemode, configData.filedir)
             init_kg()
+            notifyExternalApiDatabaseReady()
             // Close config window and open main window
             const configWin = BrowserWindow.getFocusedWindow()
             if (configWin) {
@@ -79,6 +88,7 @@ function registerConfigHandlers(createWindow) {
 
     ipcMain.handle("config:initOnly", () => {
         config.init()
+        notifyExternalApiDatabaseReady()
     })
 }
 

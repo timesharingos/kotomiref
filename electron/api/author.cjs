@@ -2,6 +2,7 @@ const { ipcMain } = require("electron")
 const { invokeDb } = require("../config/default.cjs")
 const kg_interface = require("../kg/interface.cjs")
 const signatureType = require("../kg/reftype/signature.cjs")
+const { registerIpcHandler } = require("./handlerRegistry.cjs")
 
 /**
  * Register author management IPC handlers
@@ -174,7 +175,7 @@ function registerAuthorHandlers() {
     })
 
     // Delete author
-    ipcMain.handle("author:delete", async (_ev, id) => {
+    registerIpcHandler("author:delete", async (_ev, id) => {
         try {
             return invokeDb((db) => {
                 db.dbops.begin()

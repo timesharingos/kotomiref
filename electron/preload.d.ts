@@ -390,6 +390,146 @@ interface ArticleData {
   contributions: string[];
 }
 
+interface ExtApiConfigInput {
+  enabled?: boolean;
+  host?: string;
+  port?: number;
+  allowMergeImport?: boolean;
+  allowRecordCrud?: boolean;
+  allowDeletes?: boolean;
+}
+
+interface ExtApiConfig {
+  enabled: boolean;
+  host: string;
+  port: number;
+  allowMergeImport: boolean;
+  allowRecordCrud: boolean;
+  allowDeletes: boolean;
+  token: string;
+  encryptionAvailable: boolean;
+  tokenStorage: 'encrypted' | 'memory';
+  warning: string | null;
+}
+
+interface ExtApiStatus {
+  enabled: boolean;
+  running: boolean;
+  host: string;
+  port: number;
+  urls: string[];
+  startedAt: string | null;
+  error: string | null;
+  dbReady: boolean;
+  tokenStorage: 'encrypted' | 'memory';
+  encryptionAvailable: boolean;
+}
+
+interface ExtApiConfigResult {
+  success: boolean;
+  config?: ExtApiConfig;
+  status?: ExtApiStatus;
+  warning?: string | null;
+  error?: string;
+}
+
+interface ExtApiTestResult {
+  success: boolean;
+  ok?: boolean;
+  statusCode?: number;
+  health?: Record<string, unknown> | null;
+  error?: string;
+}
+
+interface ExtApiClientSnippet {
+  label: string;
+  fileName: string;
+  mcpConfig: string;
+  mcpConfigWithToken: string;
+  notes: string;
+}
+
+interface ExtApiSkillFile {
+  path: string;
+  content: string;
+}
+
+interface ExtApiInstallInfo {
+  targetDir: string;
+  projectDir?: string;
+  instruction?: string;
+  note?: string;
+}
+
+interface ExtApiSkillManifest {
+  name: string;
+  version: string;
+  files: ExtApiSkillFile[];
+  install: Record<string, ExtApiInstallInfo>;
+  missing?: boolean;
+}
+
+interface ExtApiIntegration {
+  success: boolean;
+  version?: string;
+  baseUrl: string;
+  urls: string[];
+  mcpUrl: string;
+  endpoints: {
+    base: string;
+    mcp: string;
+    openapi: string;
+    skill: string;
+    health: string;
+  };
+  clients: {
+    claudeCode: ExtApiClientSnippet;
+    codex: ExtApiClientSnippet;
+    geminiCli: ExtApiClientSnippet;
+  };
+  skillInstall: Record<string, ExtApiInstallInfo>;
+  skill: ExtApiSkillManifest | null;
+  restExample: string;
+  placeholder: string;
+  readOnly: boolean;
+  permissions: {
+    allowMergeImport: boolean;
+    allowRecordCrud: boolean;
+    allowDeletes: boolean;
+  };
+  error?: string;
+}
+
+interface ExtApiLogEntry {
+  timestamp?: string;
+  type?: string;
+  method?: string;
+  path?: string;
+  status?: number;
+  durationMs?: number;
+  remoteAddress?: string;
+  tool?: string;
+  ok?: boolean;
+  error?: string;
+  section?: string;
+  id?: string;
+  action?: string;
+}
+
+interface ExtApiLogsResult {
+  success: boolean;
+  entries?: ExtApiLogEntry[];
+  filePath?: string;
+  error?: string;
+}
+
+interface ExtApiDownloadSkillResult {
+  success: boolean;
+  canceled?: boolean;
+  path?: string;
+  error?: string;
+}
+
 declare global {
   interface Window {
     dev: {
@@ -526,6 +666,17 @@ declare global {
       cancel: (runId: string) => Promise<{ success: boolean; error?: string }>;
       onProgress: (callback: (event: LlmProgressEvent) => void) => void;
       offProgress: () => void;
+    };
+    extapi: {
+      getConfig: () => Promise<ExtApiConfigResult>;
+      saveConfig: (config: ExtApiConfigInput) => Promise<ExtApiConfigResult>;
+      regenerateToken: () => Promise<ExtApiConfigResult>;
+      getStatus: () => Promise<{ success: boolean; status?: ExtApiStatus; error?: string }>;
+      testConnection: () => Promise<ExtApiTestResult>;
+      getIntegration: () => Promise<ExtApiIntegration>;
+      getLogs: (limit?: number) => Promise<ExtApiLogsResult>;
+      openLogFile: () => Promise<{ success: boolean; path?: string; error?: string }>;
+      downloadSkill: () => Promise<ExtApiDownloadSkillResult>;
     };
   }
 }

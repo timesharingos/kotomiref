@@ -2,6 +2,7 @@ const { ipcMain } = require("electron")
 const { invokeDb } = require("../config/default.cjs")
 const kg_interface = require("../kg/interface.cjs")
 const subjectType = require("../kg/reftype/subject.cjs")
+const { registerIpcHandler } = require("./handlerRegistry.cjs")
 
 /**
  * Register domain management IPC handlers
@@ -191,7 +192,7 @@ function registerDomainHandlers() {
     })
 
     // Delete main domain (cascade delete sub domains)
-    ipcMain.handle("domain:deleteMain", async (_ev, id) => {
+    registerIpcHandler("domain:deleteMain", async (_ev, id) => {
         try {
             return invokeDb((db) => {
                 db.dbops.begin()
@@ -373,7 +374,7 @@ function registerDomainHandlers() {
     })
 
     // Delete sub domain
-    ipcMain.handle("domain:deleteSub", async (_ev, id) => {
+    registerIpcHandler("domain:deleteSub", async (_ev, id) => {
         try {
             return invokeDb((db) => {
                 db.dbops.begin()
