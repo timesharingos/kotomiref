@@ -108,6 +108,10 @@ function buildIntegration({ config, version = "0.0.0", skill = null } = {}) {
         openapi: `${baseUrl}/api/v1/openapi.json`,
         skill: `${baseUrl}/api/v1/skill`,
         health: `${baseUrl}/api/v1/health`,
+        analysisModes: `${baseUrl}/api/v1/analysis/modes`,
+        analysisRun: `${baseUrl}/api/v1/analysis/run`,
+        evidence: `${baseUrl}/api/v1/analysis/evidence`,
+        analyses: `${baseUrl}/api/v1/analyses`,
     }
     const token = config.token || TOKEN_PLACEHOLDER
     const clients = buildClientConfigs({ mcpUrl, token })

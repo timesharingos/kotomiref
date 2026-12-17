@@ -122,6 +122,8 @@ function buildOpenApi({ version = "0.0.0" } = {}) {
             { name: "Sources" },
             { name: "Datasets" },
             { name: "Records" },
+            { name: "Analysis" },
+            { name: "Analysis Reports" },
             { name: "Skill" },
             { name: "MCP" },
         ],
@@ -168,6 +170,194 @@ function buildOpenApi({ version = "0.0.0" } = {}) {
                     description:
                         "Returns the SKILL.md and references files plus installation locations for Claude Code, Codex CLI and Gemini CLI.",
                     responses: { "200": jsonResponse("Skill manifest"), "401": error },
+                },
+            },
+            "/api/v1/analysis/modes": {
+                get: {
+                    tags: ["Analysis"],
+                    operationId: "listAnalysisModes",
+                    summary: "List analysis modes",
+                    description:
+                        "Returns legacy graph modes, new analysis modes and RAG evidence search, with subject requirements and whether an embedding model is configured.",
+                    responses: { "200": jsonResponse("Analysis modes"), "401": error },
+                },
+            },
+            "/api/v1/analysis/run": {
+                post: {
+                    tags: ["Analysis"],
+                    operationId: "runAnalysis",
+                    summary: "Run an analysis mode with RAG evidence",
+                    description:
+                        "Read-only. Runs a graph/analysis mode (or evidence_search) against the library and returns deterministic findings, an optional graph, ranked RAG evidence ids E1..En, retrieval stats and a Markdown context block. Analyses are not saved to history automatically.",
+                    requestBody: {
+                        required: true,
+                        content: {
+                            "application/json": {
+                                schema: {
+                                    type: "object",
+                                    required: ["mode"],
+                                    properties: {
+                                        mode: { type: "string", description: "Mode id from /api/v1/analysis/modes (camelCase aliases are accepted)." },
+                                        subject: { type: "string", description: "Record id required by most modes; optional for research_gaps and evidence_search." },
+                                        question: { type: "string", maxLength: 8000 },
+                                        evidenceLimit: { type: "integer", minimum: 1, maximum: 30, default: 12 },
+                                    },
+                                },
+                            },
+                        },
+                    },
+                    responses: {
+                        "200": jsonResponse("Analysis result with findings, graph, evidence, retrieval and context"),
+                        "400": error,
+                        "401": error,
+                        "404": error,
+                        "503": error,
+                    },
+                },
+            },
+            "/api/v1/analysis/evidence": {
+                post: {
+                    tags: ["Analysis"],
+                    operationId: "retrieveEvidence",
+                    summary: "Retrieve RAG evidence",
+                    description:
+                        "Runs hybrid keyword/graph retrieval (with optional embedding rerank) for a question and returns evidence ids E1..En plus a Markdown context block. Read-only and not saved.",
+                    requestBody: {
+                        required: true,
+                        content: {
+                            "application/json": {
+                                schema: {
+                                    type: "object",
+                                    required: ["query"],
+                                    properties: {
+                                        query: { type: "string", maxLength: 8000 },
+                                        subject: { type: "string", description: "Optional record id to focus evidence." },
+                                        limit: { type: "integer", minimum: 1, maximum: 30, default: 12 },
+                                    },
+                                },
+                            },
+                        },
+                    },
+                    responses: { "200": jsonResponse("Evidence result"), "400": error, "401": error, "503": error },
+                },
+            },
+            "/api/v1/analyses": {
+                get: {
+                    tags: ["Analysis Reports"],
+                    operationId: "listAnalysisReports",
+                    summary: "Search and list saved analysis reports",
+                    parameters: [
+                        { name: "query", in: "query", schema: { type: "string" }, description: "Text match across title, tags, mode, subject, question and Markdown." },
+                        { name: "mode", in: "query", schema: { type: "string" } },
+                        { name: "tag", in: "query", schema: { type: "string" } },
+                        { name: "limit", in: "query", schema: { type: "integer", minimum: 1, maximum: 200, default: 50 } },
+                        { name: "offset", in: "query", schema: { type: "integer", minimum: 0, default: 0 } },
+                    ],
+                    responses: { "200": jsonResponse("Saved reports"), "401": error, "503": error },
+                },
+                post: {
+                    tags: ["Analysis Reports"],
+                    operationId: "createAnalysisReport",
+                    summary: "Save an analysis report",
+                    description:
+                        "Explicitly saves an external AI report to history. Send JSON (base64 images/pdf) or multipart/form-data (metadata fields, report Markdown field/file, images files, pdf file). At least Markdown or a PDF is required. Markdown can reference uploaded images as assets/<filename>. RAG queries themselves are never auto-saved.",
+                    requestBody: {
+                        required: true,
+                        content: {
+                            "application/json": {
+                                schema: {
+                                    type: "object",
+                                    required: ["title"],
+                                    properties: {
+                                        title: { type: "string", maxLength: 300 },
+                                        mode: { type: "string" },
+                                        modeLabel: { type: "string" },
+                                        subject: { type: "string" },
+                                        subjectLabel: { type: "string" },
+                                        question: { type: "string" },
+                                        tags: { type: "array", items: { type: "string" } },
+                                        reportMarkdown: { type: "string" },
+                                        images: {
+                                            type: "array",
+                                            items: {
+                                                type: "object",
+                                                required: ["name", "contentBase64"],
+                                                properties: { name: { type: "string" }, contentBase64: { type: "string" } },
+                                            },
+                                        },
+                                        pdf: {
+                                            type: "object",
+                                            required: ["contentBase64"],
+                                            properties: { name: { type: "string" }, contentBase64: { type: "string" } },
+                                        },
+                                        evidence: { description: "Optional saved evidence JSON (for example the evidence array from run_analysis)." },
+                                    },
+                                },
+                            },
+                            "multipart/form-data": {
+                                schema: {
+                                    type: "object",
+                                    properties: {
+                                        title: { type: "string" },
+                                        mode: { type: "string" },
+                                        subject: { type: "string" },
+                                        question: { type: "string" },
+                                        tags: { type: "string", description: "Comma-separated or JSON array." },
+                                        reportMarkdown: { type: "string" },
+                                        evidence: { type: "string", description: "JSON evidence payload." },
+                                        report: { type: "string", format: "binary", description: "Optional Markdown report file." },
+                                        images: { type: "array", items: { type: "string", format: "binary" } },
+                                        pdf: { type: "string", format: "binary" },
+                                    },
+                                },
+                            },
+                        },
+                    },
+                    responses: {
+                        "201": jsonResponse("Report saved"),
+                        "400": error,
+                        "401": error,
+                        "413": error,
+                        "503": error,
+                    },
+                },
+            },
+            "/api/v1/analyses/{id}": {
+                get: {
+                    tags: ["Analysis Reports"],
+                    operationId: "getAnalysisReport",
+                    summary: "Get a saved analysis report",
+                    parameters: [{ name: "id", in: "path", required: true, schema: { type: "string" } }],
+                    responses: { "200": jsonResponse("Report with Markdown, evidence and asset URLs"), "401": error, "404": error },
+                },
+                delete: {
+                    tags: ["Analysis Reports"],
+                    operationId: "deleteAnalysisReport",
+                    summary: "Delete a saved analysis report",
+                    description: "Requires Allow deletes in Settings → External AI API. Users can also delete reports from the Analysis page.",
+                    parameters: [{ name: "id", in: "path", required: true, schema: { type: "string" } }],
+                    responses: { "200": jsonResponse("Deleted"), "401": error, "403": error, "404": error },
+                },
+            },
+            "/api/v1/analyses/{id}/pdf": {
+                get: {
+                    tags: ["Analysis Reports"],
+                    operationId: "getAnalysisReportPdf",
+                    summary: "Download a saved PDF report",
+                    parameters: [{ name: "id", in: "path", required: true, schema: { type: "string" } }],
+                    responses: { "200": { description: "PDF bytes" }, "401": error, "404": error },
+                },
+            },
+            "/api/v1/analyses/{id}/assets/{name}": {
+                get: {
+                    tags: ["Analysis Reports"],
+                    operationId: "getAnalysisReportAsset",
+                    summary: "Download a report image asset",
+                    parameters: [
+                        { name: "id", in: "path", required: true, schema: { type: "string" } },
+                        { name: "name", in: "path", required: true, schema: { type: "string" } },
+                    ],
+                    responses: { "200": { description: "Image bytes" }, "401": error, "404": error },
                 },
             },
             "/api/v1/library/stats": {

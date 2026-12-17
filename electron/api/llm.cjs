@@ -71,6 +71,7 @@ function registerLlmHandlers() {
             const result = store.saveConfig({
                 baseUrl: input?.baseUrl,
                 model: input?.model,
+                embeddingModel: input?.embeddingModel,
                 apiKey: input?.apiKey,
                 clearApiKey: input?.clearApiKey === true,
                 maxToolRounds: input?.maxToolRounds,

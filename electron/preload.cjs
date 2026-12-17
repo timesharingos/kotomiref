@@ -204,3 +204,17 @@ contextBridge.exposeInMainWorld(
         downloadSkill: () => ipcRenderer.invoke("extapi:downloadSkill"),
     }
 )
+
+contextBridge.exposeInMainWorld(
+    'analysis',
+    {
+        getModes: () => ipcRenderer.invoke("analysis:getModes"),
+        getStatus: () => ipcRenderer.invoke("analysis:getStatus"),
+        getSubjectOptions: (mode) => ipcRenderer.invoke("analysis:getSubjectOptions", mode),
+        run: (options) => ipcRenderer.invoke("analysis:run", options),
+        retrieveEvidence: (options) => ipcRenderer.invoke("analysis:retrieveEvidence", options),
+        listReports: (options) => ipcRenderer.invoke("analysis:listReports", options),
+        getReport: (id) => ipcRenderer.invoke("analysis:getReport", id),
+        deleteReport: (id) => ipcRenderer.invoke("analysis:deleteReport", id)
+    }
+)

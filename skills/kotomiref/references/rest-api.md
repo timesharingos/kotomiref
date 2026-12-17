@@ -36,6 +36,8 @@ Errors use HTTP status codes and JSON:
 | GET | `/api/v1/library/export?format=json` | Full serialized dataset with summary. `yaml` is supported. |
 | GET | `/api/v1/records/{section}?limit=100&offset=0` | List one section. |
 | GET | `/api/v1/records/{section}/{id}` | Read one exported record. |
+| GET | `/api/v1/analysis/modes` | Analysis modes, subject types and embedding status. |
+| GET | `/api/v1/analyses?query=&mode=&tag=&limit=&offset=` | Search saved analysis reports. |
 
 Example:
 
@@ -152,6 +154,23 @@ curl -sS -X PATCH \
 Record shapes are the normalized dataset v2.0 record shapes; use
 `GET /api/v1/library/export` or the Format & LLM tab to inspect real examples.
 
+## Analysis and report endpoints
+
+| Method | Path | Notes |
+| --- | --- | --- |
+| POST | `/api/v1/analysis/run` | Body `{ mode, subject?, question?, evidenceLimit? }`; read-only. |
+| POST | `/api/v1/analysis/evidence` | Body `{ query, subject?, limit? }`; read-only RAG evidence. |
+| POST | `/api/v1/analyses` | Save a report as JSON or multipart/form-data. |
+| GET | `/api/v1/analyses/{id}` | Report metadata, Markdown, evidence and asset URLs. |
+| GET | `/api/v1/analyses/{id}/assets/{name}` | Report image asset. |
+| GET | `/api/v1/analyses/{id}/pdf` | Report PDF. |
+| DELETE | `/api/v1/analyses/{id}` | Delete a saved report (requires Allow deletes). |
+
+Analysis queries are never saved automatically; submit the final report
+explicitly. Markdown reports can reference uploaded images as
+`assets/<filename>`; PDF reports carry their own figures. See `analysis.md` for
+mode descriptions, response shapes, report fields, limits and examples.
+
 Deletion notes:
 
 - Deleting an article removes its self-profile relations; profiles that become
@@ -168,3 +187,9 @@ Deletion notes:
 `tools/list` and `tools/call`; the bearer token is required on every request.
 `GET`/`DELETE` session operations are not used by the stateless legacy
 transport.
+
+Analysis/report tools: `list_analysis_modes`, `run_analysis`,
+`retrieve_evidence`, `save_analysis_report`, `list_analysis_reports`,
+`get_analysis_report`, `delete_analysis_report`. `run_analysis` and
+`retrieve_evidence` return a metadata JSON block plus the Markdown context as a
+second content block.

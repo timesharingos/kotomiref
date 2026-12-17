@@ -9,6 +9,9 @@ const INSTRUCTIONS = [
     "Start with get_library_catalog or search_library; use get_library_records and read_library_article for detail before relying on an id.",
     "For multi-record ingestion, call validate_dataset first and then import_dataset. Import is merge-only; replace is not available.",
     "For a single record, use create_record/update_record/delete_record when the corresponding write switches are enabled.",
+    "For analysis, use list_analysis_modes and run_analysis (or evidence_search/retrieve_evidence) to retrieve graph findings and RAG evidence; cite evidence ids such as [E1] in reports.",
+    "RAG analysis queries are read-only and are not saved automatically. To keep a report, submit Markdown (optionally with images) or a PDF through save_analysis_report.",
+    "Deleting analysis reports through MCP requires Allow deletes; users can also delete them from the Analysis page.",
     "Never invent ids for merge references; use ids returned by catalog/search/records.",
     "Local article paths cannot be set or changed through this API; only http(s) URLs or unchanged existing paths are accepted.",
     "If a write is rejected with 403, ask the user to enable the matching switch in Settings → External AI API.",
@@ -25,6 +28,9 @@ function errorPayload(error) {
         if (error.details && typeof error.details === "object") {
             Object.assign(payload, error.details)
         }
+    } else if (error?.code) {
+        payload.code = error.code
+        if (Number.isInteger(error.status)) payload.status = error.status
     }
     return payload
 }
@@ -91,6 +97,7 @@ function createToolRegistrar(server, audit) {
 
 function createExtApiMcpHandler({
     service,
+    analysis,
     audit,
     version = "0.0.0",
 } = {}) {
@@ -281,6 +288,119 @@ function createExtApiMcpHandler({
             }),
             annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: true, openWorldHint: false },
             handler: args => service.deleteRecord(args.section, args.id),
+        })
+
+        const requireAnalysis = () => {
+            if (!analysis) {
+                throw new ExtApiError("Analysis service is not available", { status: 503, code: "service_unavailable" })
+            }
+            return analysis
+        }
+
+        register("list_analysis_modes", {
+            description:
+                "List Kotomiref's analysis query modes (graph modes, analysis modes and RAG evidence search) with subject requirements and whether embedding rerank is configured.",
+            inputSchema: z.object({}),
+            annotations: readAnnotations,
+            handler: () => requireAnalysis().getModes(),
+        })
+
+        register("run_analysis", {
+            description:
+                "Run a read-only analysis mode on the library: e.g. problem_landscape, entity_lineage, domain_overview, citation_context, research_gaps, author_expertise, evidence_search, or the legacy graph modes. Returns deterministic findings, a graph (when supported), ranked RAG evidence with ids E1..En, retrieval stats and a Markdown context block. RAG queries are not saved as history.",
+            inputSchema: z.object({
+                mode: z.string().min(1),
+                subject: z.string().min(1).optional(),
+                question: z.string().max(8000).optional(),
+                evidenceLimit: z.number().int().min(1).max(30).optional(),
+            }),
+            annotations: { readOnlyHint: true, openWorldHint: true },
+            handler: async args => {
+                const result = await requireAnalysis().runAnalysis(args)
+                const { context, ...metadata } = result
+                return { ...metadata, __content: textBlocks(metadata, context || "") }
+            },
+        })
+
+        register("retrieve_evidence", {
+            description:
+                "Run the RAG evidence retriever directly for a question, optionally scoped by a subject record id. Returns ranked passages/abstracts/records with evidence ids E1..En, scores and a Markdown context block. Read-only and not saved as history.",
+            inputSchema: z.object({
+                query: z.string().min(1).max(8000),
+                subject: z.string().min(1).optional(),
+                limit: z.number().int().min(1).max(30).optional(),
+            }),
+            annotations: { readOnlyHint: true, openWorldHint: true },
+            handler: async args => {
+                const result = await requireAnalysis().retrieveEvidence(args)
+                const { context, ...metadata } = result
+                return { ...metadata, __content: textBlocks(metadata, context || "") }
+            },
+        })
+
+        register("save_analysis_report", {
+            description:
+                "Persist an analysis report in Kotomiref's Analysis history. Provide reportMarkdown and/or a PDF (base64). Markdown reports may reference uploaded images as assets/<filename> (or just <filename>); images are PNG/JPEG/GIF/WebP and optional pdf is a PDF file. RAG queries are not auto-saved; call this explicitly with the final report and optional evidence. Returns the stored report summary and id.",
+            inputSchema: z.object({
+                title: z.string().min(1).max(300),
+                mode: z.string().max(80).optional(),
+                modeLabel: z.string().max(120).optional(),
+                subject: z.string().max(300).optional(),
+                subjectLabel: z.string().max(300).optional(),
+                question: z.string().max(4000).optional(),
+                tags: z.array(z.string()).max(20).optional(),
+                reportMarkdown: z.string().optional(),
+                images: z.array(z.object({
+                    name: z.string().min(1),
+                    contentBase64: z.string().min(1),
+                })).max(20).optional(),
+                pdf: z.object({
+                    name: z.string().optional(),
+                    contentBase64: z.string().min(1),
+                }).optional(),
+                evidence: z.any().optional(),
+            }),
+            annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false },
+            handler: args => requireAnalysis().createReport(args),
+        })
+
+        register("list_analysis_reports", {
+            description:
+                "List saved analysis reports in newest-first order. Supports a text query across title/tags/mode/subject/question/Markdown, plus mode and tag filters.",
+            inputSchema: z.object({
+                query: z.string().optional(),
+                mode: z.string().optional(),
+                tag: z.string().optional(),
+                limit: z.number().int().min(1).max(200).optional(),
+                offset: z.number().int().min(0).optional(),
+            }),
+            annotations: readAnnotations,
+            handler: args => requireAnalysis().listReports(args),
+        })
+
+        register("get_analysis_report", {
+            description:
+                "Fetch one saved analysis report by id, including its Markdown, stored evidence and asset metadata/URLs.",
+            inputSchema: z.object({ id: z.string().min(1) }),
+            annotations: readAnnotations,
+            handler: args => requireAnalysis().getReport(args.id),
+        })
+
+        register("delete_analysis_report", {
+            description:
+                "Delete a saved analysis report by id. Requires Allow deletes in Settings → External AI API; users can also delete reports from the Analysis page.",
+            inputSchema: z.object({ id: z.string().min(1) }),
+            annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: true, openWorldHint: false },
+            handler: async args => {
+                const permissions = typeof service.getPermissions === "function" ? service.getPermissions() : {}
+                if (!permissions.allowDeletes) {
+                    throw new ExtApiError(
+                        "Allow deletes is disabled. Enable it in Settings → External AI API before deleting analysis reports through the API.",
+                        { status: 403, code: "forbidden" },
+                    )
+                }
+                return requireAnalysis().deleteReport(args.id)
+            },
         })
 
         return server

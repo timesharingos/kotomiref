@@ -296,6 +296,7 @@ interface LlmPublicConfig {
   protocol: 'openai-compatible';
   baseUrl: string;
   model: string;
+  embeddingModel: string;
   maxToolRounds: number;
   hasApiKey: boolean;
   encryptionAvailable: boolean;
@@ -481,6 +482,10 @@ interface ExtApiIntegration {
     openapi: string;
     skill: string;
     health: string;
+    analysisModes: string;
+    analysisRun: string;
+    evidence: string;
+    analyses: string;
   };
   clients: {
     claudeCode: ExtApiClientSnippet;
@@ -528,6 +533,154 @@ interface ExtApiDownloadSkillResult {
   canceled?: boolean;
   path?: string;
   error?: string;
+}
+
+interface AnalysisMode {
+  id: string;
+  label: string;
+  group: 'graph' | 'analysis' | 'rag';
+  description: string;
+  subjectTypes: string[];
+  requiresSubject: boolean;
+  questionRequired: boolean;
+  supportsGraph: boolean;
+}
+
+interface AnalysisSubjectOption {
+  id: string;
+  label: string;
+  type: string;
+  section: string;
+  kind?: string;
+}
+
+interface AnalysisGraphNode {
+  id: string;
+  label: string;
+  type: string;
+  section: string;
+  kind?: string;
+  description?: string;
+}
+
+interface AnalysisGraphEdge {
+  from: string;
+  to: string;
+  type: string;
+}
+
+interface AnalysisFinding {
+  id: string;
+  kind?: string;
+  category: string;
+  title: string;
+  detail: string;
+  severity: 'info' | 'warning' | 'error' | string;
+  recordIds?: string[];
+  evidenceRefs?: string[];
+}
+
+interface AnalysisEvidence {
+  id: string;
+  sourceId: string;
+  articleId?: string;
+  section: string;
+  kind: string;
+  title: string;
+  locator: string;
+  score: number;
+  reasons: string[];
+  year?: number | string;
+  publication?: string;
+  text: string;
+}
+
+interface AnalysisRetrieval {
+  strategy: string;
+  embeddingModel: string | null;
+  embeddingUsed: boolean;
+  embeddingCandidates: number;
+  queryTerms: string[];
+  matchedTerms: number;
+  corpus?: {
+    documents: number;
+    articles: number;
+    fullTextArticles: number;
+    chunks: number;
+    extractionCacheHits: number;
+    remoteFetched: number;
+    remoteSkipped: number;
+  } | null;
+  evidenceCount: number;
+}
+
+interface AnalysisResult {
+  ok: boolean;
+  error?: string;
+  code?: string;
+  mode?: string;
+  label?: string;
+  group?: string;
+  description?: string;
+  supportsGraph?: boolean;
+  subject?: (AnalysisSubjectOption & { description?: string }) | null;
+  question?: string | null;
+  graph?: { nodes: AnalysisGraphNode[]; edges: AnalysisGraphEdge[] } | null;
+  findings?: AnalysisFinding[];
+  evidence?: AnalysisEvidence[];
+  stats?: Record<string, unknown>;
+  retrieval?: AnalysisRetrieval;
+  context?: string;
+  warnings?: string[];
+  generatedAt?: string;
+  version?: string;
+}
+
+interface AnalysisReportSummary {
+  id: string;
+  title: string;
+  mode: string | null;
+  modeLabel: string | null;
+  subject: string | null;
+  subjectLabel: string | null;
+  question: string | null;
+  tags: string[];
+  createdAt: string;
+  updatedAt: string;
+  hasMarkdown: boolean;
+  hasPdf: boolean;
+  images: { name: string; mime: string; size: number }[];
+  imageCount: number;
+  pdfName: string | null;
+  pdfSize: number | null;
+  evidenceCount: number;
+}
+
+interface AnalysisReportForUi extends Omit<AnalysisReportSummary, 'imageCount' | 'pdfName' | 'pdfSize' | 'evidenceCount'> {
+  images: { name: string; mime: string; size: number; originalName?: string }[];
+  pdf: { name: string; mime: string; size: number; originalName?: string } | null;
+  reportMarkdown: string;
+  evidence: unknown;
+  assetDataUrls: Record<string, string>;
+  pdfDataUrl: string | null;
+}
+
+interface AnalysisReportListResult {
+  ok: boolean;
+  error?: string;
+  code?: string;
+  total?: number;
+  items?: AnalysisReportSummary[];
+  limit?: number;
+  offset?: number;
+}
+
+interface AnalysisReportResult {
+  ok: boolean;
+  error?: string;
+  code?: string;
+  id?: string;
+  report?: AnalysisReportForUi;
 }
 
 declare global {
@@ -656,6 +809,7 @@ declare global {
       saveConfig: (config: {
         baseUrl?: string;
         model?: string;
+        embeddingModel?: string;
         apiKey?: string;
         clearApiKey?: boolean;
         maxToolRounds?: number;
@@ -677,6 +831,53 @@ declare global {
       getLogs: (limit?: number) => Promise<ExtApiLogsResult>;
       openLogFile: () => Promise<{ success: boolean; path?: string; error?: string }>;
       downloadSkill: () => Promise<ExtApiDownloadSkillResult>;
+    };
+    analysis: {
+      getModes: () => Promise<{
+        ok: boolean;
+        error?: string;
+        code?: string;
+        modes?: AnalysisMode[];
+        embedding?: { configured: boolean; model: string | null };
+        version?: string;
+      }>;
+      getStatus: () => Promise<{
+        ok: boolean;
+        error?: string;
+        code?: string;
+        version?: string;
+        embedding?: { configured: boolean; model: string | null };
+        reportsDir?: string;
+        cacheDir?: string;
+        modes?: number;
+      }>;
+      getSubjectOptions: (mode: string) => Promise<{
+        ok: boolean;
+        error?: string;
+        code?: string;
+        mode?: string;
+        options?: AnalysisSubjectOption[];
+      }>;
+      run: (options: {
+        mode: string;
+        subject?: string | null;
+        question?: string;
+        evidenceLimit?: number;
+      }) => Promise<AnalysisResult>;
+      retrieveEvidence: (options: {
+        query: string;
+        subject?: string | null;
+        limit?: number;
+      }) => Promise<AnalysisResult>;
+      listReports: (options?: {
+        query?: string;
+        mode?: string;
+        tag?: string;
+        limit?: number;
+        offset?: number;
+      }) => Promise<AnalysisReportListResult>;
+      getReport: (id: string) => Promise<AnalysisReportResult>;
+      deleteReport: (id: string) => Promise<{ ok: boolean; id?: string; deleted?: boolean; error?: string; code?: string }>;
     };
   }
 }

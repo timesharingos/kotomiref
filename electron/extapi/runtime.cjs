@@ -13,6 +13,7 @@ const { createExtApiServer } = require("./server.cjs")
 const { createSkillProvider } = require("./skills.cjs")
 const { buildOpenApi } = require("./openapi.cjs")
 const { buildIntegration, localUrl, lanUrls } = require("./integration.cjs")
+const { getAnalysisRuntime } = require("../analysis/runtime.cjs")
 
 let runtime = null
 let databaseReady = false
@@ -40,10 +41,17 @@ function createRuntime() {
         version,
     })
     const skill = createSkillProvider({ version })
-    const mcpHandler = createExtApiMcpHandler({ service, audit, version })
+    const analysis = getAnalysisRuntime()
+    const mcpHandler = createExtApiMcpHandler({
+        service,
+        audit,
+        version,
+        analysis: analysis.service,
+    })
     const openApi = buildOpenApi({ version })
     const server = createExtApiServer({
         service,
+        analysisService: analysis.service,
         getConfig: () => store.getResolvedConfig(),
         audit,
         mcpHandler,

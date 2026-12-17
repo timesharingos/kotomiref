@@ -377,7 +377,7 @@ describe("external API HTTP server", () => {
             "export_dataset",
             "extract_source",
         ]))
-        expect(names).toHaveLength(14)
+        expect(names).toHaveLength(21)
 
         const stats = await mcp({
             jsonrpc: "2.0",

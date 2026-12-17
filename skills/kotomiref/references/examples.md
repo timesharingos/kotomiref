@@ -109,3 +109,44 @@ With the `kotomiref` MCP server configured:
 For a single record: `create_record` / `update_record` / `delete_record`.
 Delete requires both CRUD and delete switches. If any call is denied, tell the
 user which switch to enable; do not attempt alternative destructive paths.
+
+## 6. Analysis, RAG and saved reports
+
+```bash
+# Run a problem landscape with RAG evidence (read-only, not saved)
+curl -sS -X POST \
+  -H "Authorization: Bearer $KOTOMIREF_API_TOKEN" \
+  -H "Content-Type: application/json" \
+  -d '{"mode":"problem_landscape","subject":"problem:long-context","question":"What solutions exist and what remains open?","evidenceLimit":12}' \
+  "http://127.0.0.1:38471/api/v1/analysis/run"
+
+# Question-only RAG evidence search
+curl -sS -X POST \
+  -H "Authorization: Bearer $KOTOMIREF_API_TOKEN" \
+  -H "Content-Type: application/json" \
+  -d '{"query":"Which works build on FlashAttention?","limit":8}' \
+  "http://127.0.0.1:38471/api/v1/analysis/evidence"
+
+# Save an evidence-grounded Markdown report with an image
+curl -sS -X POST \
+  -H "Authorization: Bearer $KOTOMIREF_API_TOKEN" \
+  -H "Content-Type: application/json" \
+  -d '{"title":"Long-context review","mode":"problem_landscape","subject":"problem:long-context","tags":["survey"],"reportMarkdown":"# Review\\n\\nClaim [E1].\\n\\n![landscape](assets/landscape.png)","images":[{"name":"landscape.png","contentBase64":"<base64 PNG>"}],"evidence":[{"id":"E1","sourceId":"article:sparse-attention","text":"..."}]}' \
+  "http://127.0.0.1:38471/api/v1/analyses"
+
+# Saved PDF report (multipart)
+curl -sS -X POST \
+  -H "Authorization: Bearer $KOTOMIREF_API_TOKEN" \
+  -F "title=Long-context review (PDF)" \
+  -F "mode=problem_landscape" \
+  -F "subject=problem:long-context" \
+  -F "report=@review.md" \
+  -F "pdf=@review.pdf" \
+  "http://127.0.0.1:38471/api/v1/analyses"
+```
+
+MCP: `run_analysis` returns findings, graph, evidence `E1..En` and a Markdown
+context block; cite evidence ids in the report. `save_analysis_report` accepts
+Markdown and/or base64 PDF plus base64 images and optional evidence. After
+saving, the report appears in **Analysis → History**; `list_analysis_reports`
+searches it and `delete_analysis_report` removes it when Allow deletes is on.

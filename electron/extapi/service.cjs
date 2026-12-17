@@ -523,6 +523,7 @@ function createExtApiService({
 
     return {
         version,
+        getPermissions,
         getHealth,
         getStateVersion,
         getStats,

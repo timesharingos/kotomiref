@@ -11,6 +11,7 @@ function emptyConfig() {
         protocol: PROTOCOL,
         baseUrl: "",
         model: "",
+        embeddingModel: "",
         maxToolRounds: DEFAULT_MAX_TOOL_ROUNDS,
     }
 }
@@ -33,6 +34,12 @@ function normalizeBaseUrl(value) {
 function normalizeModel(value) {
     const model = String(value ?? "").trim()
     if (!model) throw new Error("Model is required")
+    return model
+}
+
+function normalizeEmbeddingModel(value) {
+    const model = String(value ?? "").trim()
+    if (model.length > 200) throw new Error("Embedding model name is too long")
     return model
 }
 
@@ -69,6 +76,7 @@ function createLlmConfigStore({ userDataDir, safeStorage } = {}) {
                 protocol: PROTOCOL,
                 baseUrl: typeof parsed.baseUrl === "string" ? parsed.baseUrl : "",
                 model: typeof parsed.model === "string" ? parsed.model : "",
+                embeddingModel: typeof parsed.embeddingModel === "string" ? parsed.embeddingModel : "",
                 maxToolRounds: Number.isInteger(parsed.maxToolRounds)
                     && parsed.maxToolRounds >= MIN_TOOL_ROUNDS
                     && parsed.maxToolRounds <= MAX_TOOL_ROUNDS
@@ -124,6 +132,9 @@ function createLlmConfigStore({ userDataDir, safeStorage } = {}) {
         if (!baseUrl || !model) {
             throw new Error("Base URL and model are required")
         }
+        const embeddingModel = input.embeddingModel !== undefined
+            ? normalizeEmbeddingModel(input.embeddingModel)
+            : previous.embeddingModel
         const maxToolRounds = input.maxToolRounds !== undefined
             ? normalizeMaxToolRounds(input.maxToolRounds)
             : previous.maxToolRounds
@@ -164,6 +175,7 @@ function createLlmConfigStore({ userDataDir, safeStorage } = {}) {
             protocol: PROTOCOL,
             baseUrl,
             model,
+            embeddingModel,
             maxToolRounds,
         }, null, 2)}\n`, "utf-8")
 

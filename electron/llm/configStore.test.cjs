@@ -31,6 +31,7 @@ describe("LLM config store", () => {
                 protocol: "openai-compatible",
                 baseUrl: "",
                 model: "",
+                embeddingModel: "",
                 maxToolRounds: 16,
                 hasApiKey: false,
                 encryptionAvailable: true,
@@ -44,6 +45,7 @@ describe("LLM config store", () => {
             const saved = store.saveConfig({
                 baseUrl: "https://api.example.test/v1/",
                 model: "test-model",
+                embeddingModel: "text-embedding-test",
                 apiKey: "secret-key",
                 maxToolRounds: 9,
             })
@@ -51,6 +53,7 @@ describe("LLM config store", () => {
             expect(saved.config).toMatchObject({
                 baseUrl: "https://api.example.test/v1",
                 model: "test-model",
+                embeddingModel: "text-embedding-test",
                 hasApiKey: true,
                 configured: true,
                 maxToolRounds: 9,

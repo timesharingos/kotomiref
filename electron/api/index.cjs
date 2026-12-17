@@ -11,6 +11,7 @@ const { registerSearchHandlers } = require("./search.cjs")
 const { registerCitationHandlers } = require("./citation.cjs")
 const { registerDatasetHandlers } = require("./dataset.cjs")
 const { registerLlmHandlers } = require("./llm.cjs")
+const { registerAnalysisHandlers } = require("./analysis.cjs")
 const { registerExtApiHandlers } = require("./extapi.cjs")
 
 /**
@@ -31,6 +32,7 @@ function registerAllHandlers(createWindow) {
     registerCitationHandlers()
     registerDatasetHandlers()
     registerLlmHandlers()
+    registerAnalysisHandlers()
     registerExtApiHandlers()
 }
 

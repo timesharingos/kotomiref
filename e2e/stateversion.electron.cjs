@@ -354,13 +354,37 @@ function parseMcpMessages(text) {
     }
 }
 
+function makeMinimalPdf(text) {
+    const content = `BT /F1 18 Tf 36 110 Td (${String(text).replace(/[()\\]/g, "\\$&")}) Tj ET`
+    const objects = [
+        "<< /Type /Catalog /Pages 2 0 R >>",
+        "<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
+        "<< /Type /Page /Parent 2 0 R /Resources << /Font << /F1 4 0 R >> >> /MediaBox [0 0 320 200] /Contents 5 0 R >>",
+        "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>",
+        `<< /Length ${Buffer.byteLength(content)} >>\nstream\n${content}\nendstream`,
+    ]
+    let pdf = "%PDF-1.4\n"
+    const offsets = [0]
+    objects.forEach((object, index) => {
+        offsets.push(Buffer.byteLength(pdf))
+        pdf += `${index + 1} 0 obj\n${object}\nendobj\n`
+    })
+    const xrefOffset = Buffer.byteLength(pdf)
+    pdf += `xref\n0 ${objects.length + 1}\n0000000000 65535 f \n`
+    for (let index = 1; index <= objects.length; index += 1) {
+        pdf += `${String(offsets[index]).padStart(10, "0")} 00000 n \n`
+    }
+    pdf += `trailer\n<< /Size ${objects.length + 1} /Root 1 0 R >>\nstartxref\n${xrefOffset}\n%%EOF\n`
+    return Buffer.from(pdf, "ascii")
+}
+
 // The electron app is launched per scenario through withTempWorkspace. Keeping
 // the assertions in one main function makes failures explicit when run as a
 // standalone script.
 async function main() {
     assert.ok(fs.existsSync(DIST_INDEX), "dist/index.html is missing; run npm run build before the E2E test")
 
-    console.log("E2E 1/8: add stateversion to a legacy database and display it in the renderer")
+    console.log("E2E 1/9: add stateversion to a legacy database and display it in the renderer")
     await withTempWorkspace(async ({ userDataDir, dbPath, launch, close }) => {
         seedConfig(userDataDir)
         seedLegacyDatabase(dbPath)
@@ -405,7 +429,7 @@ async function main() {
         await close()
     })
 
-    console.log("E2E 2/8: rerun a migration when the target stateversion has no ledger entry")
+    console.log("E2E 2/9: rerun a migration when the target stateversion has no ledger entry")
     await withTempWorkspace(async ({ userDataDir, dbPath, launch, close }) => {
         seedConfig(userDataDir)
         seedExistingStateVersion(dbPath, INITIAL_STATE_VERSION)
@@ -432,7 +456,7 @@ async function main() {
         await close()
     })
 
-    console.log("E2E 3/8: initialize a fresh database from the configuration page")
+    console.log("E2E 3/9: initialize a fresh database from the configuration page")
     await withTempWorkspace(async ({ userDataDir, dbPath, launch, close }) => {
         // No config.json and no database: the app must show initial setup.
         const app = await launch()
@@ -462,7 +486,7 @@ async function main() {
         await close()
     })
 
-    console.log("E2E 4/8: record per-profile citations, reuse profiles and aggregate citation stats")
+    console.log("E2E 4/9: record per-profile citations, reuse profiles and aggregate citation stats")
     await withTempWorkspace(async ({ dbPath, launch, close }) => {
         const app = await launch()
         const mainPage = await initializeFreshApp(app)
@@ -650,7 +674,7 @@ async function main() {
         )
     })
 
-    console.log("E2E 5/8: edit per-profile citations in the article dialog and reuse an existing profile")
+    console.log("E2E 5/9: edit per-profile citations in the article dialog and reuse an existing profile")
     await withTempWorkspace(async ({ dbPath, launch, close }) => {
         const app = await launch()
         const mainPage = await initializeFreshApp(app)
@@ -790,7 +814,7 @@ async function main() {
         )
     })
 
-    console.log("E2E 6/8: export and import datasets through the Import/Export tab")
+    console.log("E2E 6/9: export and import datasets through the Import/Export tab")
     await withTempWorkspace(async ({ dbPath, launch, close }) => {
         const app = await launch()
         const mainPage = await initializeFreshApp(app)
@@ -990,7 +1014,7 @@ async function main() {
         )
     })
 
-    console.log("E2E 7/8: let the AI Ingest agent read the library and draft a human-reviewed import")
+    console.log("E2E 7/9: let the AI Ingest agent read the library and draft a human-reviewed import")
     const provider = await startMockProvider()
     try {
         await withTempWorkspace(async ({ userDataDir, dbPath, launch, close }) => {
@@ -1146,7 +1170,7 @@ async function main() {
         await provider.close()
     }
 
-    console.log("E2E 8/8: configure the external AI API and interact through REST, MCP and the Agent Skill")
+    console.log("E2E 8/9: configure the external AI API and interact through REST, MCP and the Agent Skill")
     await withTempWorkspace(async ({ launch, close }) => {
         const app = await launch()
         const mainPage = await initializeFreshApp(app)
@@ -1346,9 +1370,11 @@ async function main() {
         await mcp({ jsonrpc: "2.0", method: "notifications/initialized" })
         const tools = await mcp({ jsonrpc: "2.0", id: 2, method: "tools/list" })
         const toolNames = tools.messages[0].result.tools.map(tool => tool.name)
-        assert.equal(toolNames.length, 14)
+        assert.equal(toolNames.length, 21)
         assert.ok(toolNames.includes("import_dataset"))
         assert.ok(toolNames.includes("create_record"))
+        assert.ok(toolNames.includes("run_analysis"))
+        assert.ok(toolNames.includes("save_analysis_report"))
         const stats = await mcp({
             jsonrpc: "2.0",
             id: 3,
@@ -1492,6 +1518,187 @@ async function main() {
             stopped = true
         }
         assert.equal(stopped, true, "disabling the external API should stop the server")
+        await close()
+    })
+
+    console.log("E2E 9/9: run RAG analysis modes and manage saved analysis reports from the Analysis page")
+    await withTempWorkspace(async ({ root, launch, close }) => {
+        const app = await launch()
+        const mainPage = await initializeFreshApp(app)
+
+        const seed = await mainPage.evaluate(async () => {
+            const sample = await window.dataset.getSample()
+            if (!sample.success) return { ok: false, error: sample.error }
+            const imported = await window.dataset.importData({
+                content: sample.json,
+                mode: "merge",
+            })
+            return { ok: imported.ok }
+        })
+        assert.equal(seed.ok, true, "the sample dataset should seed the library")
+
+        await mainPage.getByRole("tab", { name: "Analysis", exact: true }).click()
+        await mainPage.getByRole("heading", { name: /Analysis & RAG/ }).waitFor({ timeout: 15000 })
+        await mainPage.getByLabel("Analysis mode").waitFor({ timeout: 15000 })
+        const navLayout = await mainPage.evaluate(() => ({
+            scrollWidth: document.documentElement.scrollWidth,
+            clientWidth: document.documentElement.clientWidth,
+            tabs: [...document.querySelectorAll('[role="tab"]')].map(tab => ({
+                label: (tab.textContent || "").trim(),
+                right: Math.round(tab.getBoundingClientRect().right),
+            })),
+        }))
+        assert.ok(
+            navLayout.scrollWidth <= navLayout.clientWidth + 1,
+            `the Analysis page must not overflow horizontally (${navLayout.scrollWidth} > ${navLayout.clientWidth})`,
+        )
+        assert.ok(
+            navLayout.tabs.every(tab => tab.right <= navLayout.clientWidth + 1),
+            "all navigation tabs should fit within the window at the default size",
+        )
+
+        // Run a new analysis mode with graph, findings, evidence and context.
+        await mainPage.getByLabel("Analysis mode").click()
+        await mainPage.getByRole("option", { name: "Problem Landscape", exact: true }).click()
+        await mainPage.getByLabel("Subject").click()
+        await mainPage.getByRole("option", { name: /Long-context modeling/ }).click()
+        await mainPage.getByLabel("Question / focus").fill("What solutions address long-context attention?")
+        await mainPage.getByRole("button", { name: "Run analysis", exact: true }).click()
+        await mainPage.getByTestId("analysis-result").waitFor({ timeout: 30000 })
+        await mainPage.getByRole("heading", { name: "Problem Landscape", exact: true }).waitFor()
+        await mainPage.getByTestId("analysis-graph").waitFor()
+        const evidenceText = await mainPage.getByTestId("analysis-evidence").innerText()
+        assert.match(evidenceText, /E1/)
+        assert.match(evidenceText, /Sparse Attention|Sparse attention|long-context/i)
+        await mainPage.getByText("LLM-ready context (Markdown)", { exact: true }).click()
+        await mainPage.getByTestId("analysis-context").waitFor()
+        assert.match(await mainPage.getByTestId("analysis-context").innerText(), /# Kotomiref analysis context/)
+        await mainPage.getByRole("button", { name: "Copy LLM context", exact: true }).click()
+        await mainPage.getByText("Copied LLM context", { exact: true }).waitFor()
+
+        // Run RAG evidence search without a subject; the question is required.
+        await mainPage.getByLabel("Analysis mode").click()
+        await mainPage.getByRole("option", { name: "Evidence Search (RAG)", exact: true }).click()
+        await mainPage.getByTestId("analysis-result").waitFor({ state: "detached", timeout: 10000 })
+        await mainPage.getByLabel("Question / focus").fill("")
+        await mainPage.getByRole("button", { name: "Run analysis", exact: true }).click()
+        await mainPage.getByText("A question is required for evidence search", { exact: true }).waitFor()
+        await mainPage.getByLabel("Question / focus").fill("Which works build on FlashAttention?")
+        await mainPage.getByRole("button", { name: "Run analysis", exact: true }).click()
+        await mainPage.getByTestId("analysis-result").waitFor({ timeout: 30000 })
+        await mainPage.getByRole("heading", { name: "Evidence Search (RAG)", exact: true }).waitFor()
+        assert.equal(await mainPage.getByTestId("analysis-graph").count(), 0, "evidence search has no graph")
+        assert.match(await mainPage.getByTestId("analysis-evidence").innerText(), /FlashAttention/)
+
+        // Enable the external API only to submit a report; RAG runs above must not be saved automatically.
+        const port = await findFreePort()
+        const enabled = await mainPage.evaluate(async (portValue) => {
+            const current = await window.extapi.getConfig()
+            const saved = await window.extapi.saveConfig({
+                enabled: true,
+                host: "127.0.0.1",
+                port: portValue,
+                allowMergeImport: current.config.allowMergeImport,
+                allowRecordCrud: current.config.allowRecordCrud,
+                allowDeletes: current.config.allowDeletes,
+            })
+            return { success: saved.success, token: saved.config?.token, error: saved.error }
+        }, port)
+        assert.equal(enabled.success, true)
+        await mainPage.waitForFunction(async () => {
+            const result = await window.extapi.getStatus()
+            return !!(result.success && result.status?.running)
+        }, null, { timeout: 20000 })
+        const restBase = `http://127.0.0.1:${port}`
+        const token = enabled.token
+
+        await mainPage.getByRole("tab", { name: "History", exact: true }).click()
+        await mainPage.getByText("No analysis reports saved yet.", { exact: true }).waitFor({ timeout: 10000 })
+
+        const pngBase64 = Buffer.from(
+            "89504e470d0a1a0a0000000d49484452000000010000000108060000001f15c4890000000a49444154789c6300010000050001",
+            "hex",
+        ).toString("base64")
+        const pdfBase64 = makeMinimalPdf("E2E analysis PDF").toString("base64")
+        const createReport = await fetch(`${restBase}/api/v1/analyses`, {
+            method: "POST",
+            headers: {
+                Authorization: `Bearer ${token}`,
+                "content-type": "application/json",
+            },
+            body: JSON.stringify({
+                title: "E2E Analysis Report",
+                mode: "problem_landscape",
+                subject: "problem:long-context",
+                question: "What solutions address long-context attention?",
+                tags: ["e2e", "analysis"],
+                reportMarkdown: "# E2E report\n\nE2E report body with evidence [E1].\n\n![chart](assets/chart.png)",
+                images: [{ name: "chart.png", contentBase64: pngBase64 }],
+                pdf: { name: "e2e-report.pdf", contentBase64: pdfBase64 },
+                evidence: [{ id: "E1", sourceId: "article:sparse-attention", text: "Sparse attention evidence" }],
+            }),
+        })
+        assert.equal(createReport.status, 201, "the external API should save a submitted analysis report")
+        const createdReport = await createReport.json()
+        assert.equal(createdReport.ok, true)
+        assert.match(createdReport.report.subjectLabel, /Long-context modeling/)
+
+        await mainPage.getByRole("button", { name: "Refresh reports", exact: true }).click()
+        await mainPage.getByText("E2E Analysis Report", { exact: true }).first().waitFor({ timeout: 15000 })
+        await mainPage.getByTestId("analysis-report").waitFor({ timeout: 15000 })
+        await mainPage.getByTestId("analysis-report-markdown").waitFor()
+        assert.match(await mainPage.getByTestId("analysis-report-markdown").innerText(), /E2E report body/)
+        await mainPage.waitForFunction(() => {
+            const image = document.querySelector('[data-testid="analysis-report-markdown"] img')
+            return !!image && (image.getAttribute("src") || "").startsWith("data:image/png")
+        }, null, { timeout: 10000 })
+
+        await mainPage.getByRole("tab", { name: "PDF", exact: true }).click()
+        const pdfFrame = mainPage.getByTestId("analysis-pdf-frame")
+        await pdfFrame.waitFor({ timeout: 10000 })
+        const pdfPage = mainPage.getByTestId("analysis-pdf-page").first()
+        await pdfPage.waitFor({ timeout: 15000 })
+        const pdfCanvas = await pdfPage.evaluate((element) => ({
+            width: element.width,
+            height: element.height,
+        }))
+        assert.ok(pdfCanvas.width > 100 && pdfCanvas.height > 50, "the PDF report should render at least one page")
+
+        // Search the history; a non-matching query shows the empty state.
+        await mainPage.getByLabel("Search reports").fill("E2E Analysis")
+        await mainPage.getByText("E2E Analysis Report", { exact: true }).first().waitFor({ timeout: 10000 })
+        await mainPage.getByLabel("Search reports").fill("no such report")
+        await mainPage.getByText("No reports match this search.", { exact: true }).waitFor({ timeout: 10000 })
+        await mainPage.getByLabel("Search reports").fill("")
+        await mainPage.getByText("E2E Analysis Report", { exact: true }).first().waitFor({ timeout: 10000 })
+
+        // The backup operation copies analysis reports together with the database.
+        const backupDir = path.join(root, "analysis-backup")
+        const backupResult = await mainPage.evaluate(async (target) => window.data.backup(target, false), backupDir)
+        assert.equal(backupResult, true)
+        assert.equal(
+            fs.existsSync(path.join(backupDir, "analyses", createdReport.id, "meta.json")),
+            true,
+            "the backup should include analysis report metadata",
+        )
+        assert.equal(
+            fs.existsSync(path.join(backupDir, "analyses", createdReport.id, "assets", "chart.png")),
+            true,
+            "the backup should include report image assets",
+        )
+        assert.equal(
+            fs.existsSync(path.join(backupDir, "analyses", createdReport.id, "report.pdf")),
+            true,
+            "the backup should include the PDF report",
+        )
+
+        // Delete the report from the Analysis page.
+        await mainPage.getByRole("button", { name: "Delete", exact: true }).click()
+        await mainPage.getByRole("heading", { name: "Delete analysis report?", exact: true }).waitFor()
+        await mainPage.getByRole("button", { name: "Delete report", exact: true }).click()
+        await mainPage.getByText("No analysis reports saved yet.", { exact: true }).waitFor({ timeout: 15000 })
+        assert.equal(fs.existsSync(path.join(backupDir, "analyses", createdReport.id)), true, "deleting the report must not touch the backup")
+
         await close()
     })
 

@@ -10,6 +10,7 @@ import ArrowForwardIcon from '@mui/icons-material/ArrowForward'
 import MenuBookIcon from '@mui/icons-material/MenuBook'
 import BarChartIcon from '@mui/icons-material/BarChart'
 import ImportExportIcon from '@mui/icons-material/ImportExport'
+import InsightsIcon from '@mui/icons-material/Insights'
 
 function IndexPage() {
   const navigate = useNavigate()
@@ -44,6 +45,12 @@ function IndexPage() {
       description: 'Explore profile, signature, article and author citation statistics',
       icon: <BarChartIcon sx={{ fontSize: 48, color: 'warning.main' }} />,
       path: '/citations'
+    },
+    {
+      title: 'Analysis',
+      description: 'Run graph/RAG analysis modes and browse AI-written analysis reports',
+      icon: <InsightsIcon sx={{ fontSize: 48, color: 'primary.main' }} />,
+      path: '/analysis'
     },
     {
       title: 'Import/Export',
