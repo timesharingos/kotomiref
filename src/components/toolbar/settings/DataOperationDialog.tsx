@@ -68,8 +68,8 @@ function DataOperationDialog({
             Operation Mode
           </Typography>
           <RadioGroup value={operationMode} onChange={(e) => onOperationModeChange(e.target.value as 'data' | 'all')}>
-            <FormControlLabel value="data" control={<Radio />} label="Data Only (kotomiref.db)" />
-            <FormControlLabel value="all" control={<Radio />} label="All (kotomiref.db + config.json)" />
+            <FormControlLabel value="data" control={<Radio />} label="Data Only (kotomiref.db + analysis reports)" />
+            <FormControlLabel value="all" control={<Radio />} label="All (kotomiref.db + analysis reports + config.json)" />
           </RadioGroup>
         </Box>
 
@@ -97,4 +97,3 @@ function DataOperationDialog({
 }
 
 export default DataOperationDialog
-

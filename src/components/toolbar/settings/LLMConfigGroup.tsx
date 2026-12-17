@@ -10,6 +10,7 @@ type StatusMessage = {
 interface LlmConfigState {
   baseUrl: string
   model: string
+  embeddingModel: string
   maxToolRounds: number
   hasApiKey: boolean
   encryptionAvailable: boolean
@@ -20,6 +21,7 @@ function LLMConfigGroup() {
   const [config, setConfig] = useState<LlmConfigState | null>(null)
   const [baseUrl, setBaseUrl] = useState('')
   const [model, setModel] = useState('')
+  const [embeddingModel, setEmbeddingModel] = useState('')
   const [apiKey, setApiKey] = useState('')
   const [maxToolRounds, setMaxToolRounds] = useState('16')
   const [loading, setLoading] = useState(true)
@@ -40,6 +42,7 @@ function LLMConfigGroup() {
         setConfig(result.config)
         setBaseUrl(result.config.baseUrl)
         setModel(result.config.model)
+        setEmbeddingModel(result.config.embeddingModel || '')
         setMaxToolRounds(String(result.config.maxToolRounds))
       })
       .catch((error) => {
@@ -59,6 +62,7 @@ function LLMConfigGroup() {
     setConfig(nextConfig)
     setBaseUrl(nextConfig.baseUrl)
     setModel(nextConfig.model)
+    setEmbeddingModel(nextConfig.embeddingModel || '')
     setMaxToolRounds(String(nextConfig.maxToolRounds))
   }
 
@@ -75,6 +79,7 @@ function LLMConfigGroup() {
       const result = await window.llm.saveConfig({
         baseUrl,
         model,
+        embeddingModel,
         apiKey: apiKey.trim() || undefined,
         maxToolRounds: rounds,
       })
@@ -186,6 +191,15 @@ function LLMConfigGroup() {
           size="small"
           fullWidth
           autoComplete="off"
+        />
+        <TextField
+          label="Embedding model (optional)"
+          value={embeddingModel}
+          onChange={(event) => setEmbeddingModel(event.target.value)}
+          placeholder="e.g. text-embedding-3-small"
+          helperText="Used by library analysis RAG to rerank evidence. Same base URL and API key as above. Leave blank to use hybrid keyword/graph retrieval only."
+          size="small"
+          fullWidth
         />
         <TextField
           label="Max agent rounds"

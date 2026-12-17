@@ -3,6 +3,7 @@ const path = require("path")
 const fs = require("fs")
 const { init_kg } = require("../kg/init.cjs")
 const { invokeDb } = require("../config/default.cjs")
+const { backupAnalysisData, restoreAnalysisData, clearAnalysisData } = require("../analysis/backup.cjs")
 
 /**
  * Register data management IPC handlers
@@ -41,6 +42,9 @@ function registerDataHandlers(createWindow) {
                 fs.copyFileSync(configPath, path.join(targetDir, "config.json"))
             }
 
+            // Analysis reports (Markdown/PDF/image assets and saved evidence)
+            backupAnalysisData({ userDataDir: userDataPath, targetDir })
+
             return true
         } catch (e) {
             console.error("Failed to backup data:", e)
@@ -69,6 +73,8 @@ function registerDataHandlers(createWindow) {
             if (includeConfig && fs.existsSync(sourceConfigPath)) {
                 fs.copyFileSync(sourceConfigPath, configPath)
             }
+
+            restoreAnalysisData({ userDataDir: userDataPath, sourceDir })
 
             return true
         } catch (e) {
@@ -112,6 +118,9 @@ function registerDataHandlers(createWindow) {
                 config.initialized = false
                 fs.writeFileSync(configPath, JSON.stringify(config, null, 2), 'utf-8')
             }
+
+            // Analysis reports and the rebuildable RAG cache belong to the data reset.
+            clearAnalysisData({ userDataDir: userDataPath })
 
             // Close current window and reopen
             const currentWindow = BrowserWindow.getFocusedWindow()

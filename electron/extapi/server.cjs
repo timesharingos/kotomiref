@@ -1,11 +1,13 @@
 const http = require("node:http")
 const crypto = require("node:crypto")
 const path = require("node:path")
+const { Readable } = require("node:stream")
 const Busboy = require("busboy")
 const {
     ExtApiError,
     badRequest,
     unauthorized,
+    forbidden,
     payloadTooLarge,
     unsupportedMediaType,
 } = require("./errors.cjs")
@@ -70,6 +72,7 @@ function uploadName(value, fallback) {
 
 function createExtApiServer({
     service,
+    analysisService = null,
     getConfig,
     audit,
     mcpHandler,
@@ -289,6 +292,102 @@ function createExtApiServer({
         })
     }
 
+    async function readReportMultipart(req) {
+        const body = await readBody(req, MAX_JSON_BYTES, "Report upload")
+        return new Promise((resolve, reject) => {
+            let busboy
+            try {
+                busboy = Busboy({
+                    headers: req.headers,
+                    limits: {
+                        files: 22,
+                        fields: 40,
+                        fieldSize: 4 * 1024 * 1024,
+                        fileSize: 25 * 1024 * 1024,
+                    },
+                })
+            } catch (error) {
+                reject(badRequest(`Unable to read report upload: ${error.message}`))
+                return
+            }
+            const fields = {}
+            const images = []
+            let pdf = null
+            let markdownFile = null
+            let tooLarge = false
+            let failed = false
+            busboy.on("field", (name, value) => {
+                fields[name] = value
+            })
+            busboy.on("file", (name, stream, info) => {
+                const chunks = []
+                let limitHit = false
+                stream.on("limit", () => {
+                    limitHit = true
+                    tooLarge = true
+                })
+                stream.on("data", chunk => {
+                    if (!limitHit) chunks.push(chunk)
+                })
+                stream.on("error", error => {
+                    if (failed) return
+                    failed = true
+                    reject(badRequest(`Unable to read uploaded report file: ${error.message}`))
+                })
+                stream.on("end", () => {
+                    if (limitHit) return
+                    const data = Buffer.concat(chunks)
+                    const fileName = uploadName(info?.filename, name === "pdf" ? "report.pdf" : `image-${images.length + 1}`)
+                    if (name === "pdf") {
+                        pdf = { name: fileName, data }
+                    } else if (name === "report" || name === "markdown") {
+                        markdownFile = data.toString("utf-8")
+                    } else if (name === "images" || name === "image" || name === "file") {
+                        images.push({ name: fileName, data })
+                    }
+                })
+            })
+            busboy.on("error", error => {
+                if (failed) return
+                failed = true
+                reject(badRequest(`Unable to read report upload: ${error.message}`))
+            })
+            busboy.on("close", () => {
+                if (failed) return
+                if (tooLarge) {
+                    reject(payloadTooLarge("A report file is too large (limit 25 MB per file)"))
+                    return
+                }
+                resolve({ fields, images, pdf, markdownFile })
+            })
+            Readable.from(body).pipe(busboy)
+        })
+    }
+
+    async function readReportInput(req) {
+        const mediaType = String(firstHeader(req.headers["content-type"]) || "").split(";")[0].trim().toLowerCase()
+        if (mediaType === "multipart/form-data") {
+            const parsed = await readReportMultipart(req)
+            return {
+                ...parsed.fields,
+                reportMarkdown: parsed.fields.reportMarkdown || parsed.fields.markdown || parsed.markdownFile || "",
+                images: parsed.images,
+                pdf: parsed.pdf || undefined,
+            }
+        }
+        if (mediaType === "application/json" || mediaType === "") {
+            return readJson(req)
+        }
+        throw unsupportedMediaType("Reports must be sent as JSON or multipart/form-data")
+    }
+
+    function requireAnalysis() {
+        if (!analysisService) {
+            throw new ExtApiError("Analysis service is not available", { status: 503, code: "service_unavailable" })
+        }
+        return analysisService
+    }
+
     async function readSourceUpload(req, url) {
         const mediaType = String(firstHeader(req.headers["content-type"]) || "").split(";")[0].trim().toLowerCase()
         if (mediaType === "multipart/form-data") {
@@ -390,6 +489,21 @@ function createExtApiServer({
             res.end(JSON.stringify(payload))
         }
 
+        const sendAsset = (code, asset) => {
+            buffered = true
+            status = code
+            if (!res.headersSent) {
+                res.writeHead(code, {
+                    "content-type": asset.mime || "application/octet-stream",
+                    "content-length": asset.data.length,
+                    "cache-control": "no-store",
+                    "x-content-type-options": "nosniff",
+                    "content-disposition": `inline; filename*=UTF-8''${encodeURIComponent(asset.name || "asset")}`,
+                })
+            }
+            res.end(asset.data)
+        }
+
         try {
             try {
                 url = new URL(req.url || "/", "http://localhost")
@@ -443,6 +557,107 @@ function createExtApiServer({
                 if (typeof getSkill !== "function") throw badRequest("Skill is not available")
                 sendJson(200, getSkill())
                 return
+            }
+
+            if (pathname === "/api/v1/analysis/modes") {
+                if (req.method !== "GET") {
+                    sendJson(405, { ok: false, error: "Method not allowed", code: "method_not_allowed" }, { allow: "GET" })
+                    return
+                }
+                sendJson(200, await requireAnalysis().getModes())
+                return
+            }
+
+            if (pathname === "/api/v1/analysis/run") {
+                if (req.method !== "POST") {
+                    sendJson(405, { ok: false, error: "Method not allowed", code: "method_not_allowed" }, { allow: "POST" })
+                    return
+                }
+                const body = await readJson(req)
+                sendJson(200, await requireAnalysis().runAnalysis({
+                    mode: body?.mode,
+                    subject: body?.subject,
+                    question: body?.question,
+                    evidenceLimit: body?.evidenceLimit ?? body?.limit,
+                }))
+                return
+            }
+
+            if (pathname === "/api/v1/analysis/evidence") {
+                if (req.method !== "POST") {
+                    sendJson(405, { ok: false, error: "Method not allowed", code: "method_not_allowed" }, { allow: "POST" })
+                    return
+                }
+                const body = await readJson(req)
+                sendJson(200, await requireAnalysis().retrieveEvidence({
+                    query: body?.query ?? body?.question,
+                    subject: body?.subject,
+                    limit: body?.limit,
+                }))
+                return
+            }
+
+            if (pathname === "/api/v1/analyses") {
+                if (req.method === "GET") {
+                    sendJson(200, await requireAnalysis().listReports({
+                        query: url.searchParams.get("query") ?? url.searchParams.get("q") ?? "",
+                        mode: url.searchParams.get("mode") ?? "",
+                        tag: url.searchParams.get("tag") ?? "",
+                        limit: parseLimit(url.searchParams.get("limit"), 50, 1, 200),
+                        offset: parseLimit(url.searchParams.get("offset"), 0, 0, 100000),
+                    }))
+                    return
+                }
+                if (req.method === "POST") {
+                    const input = await readReportInput(req)
+                    sendJson(201, await requireAnalysis().createReport(input))
+                    return
+                }
+                sendJson(405, { ok: false, error: "Method not allowed", code: "method_not_allowed" }, { allow: "GET, POST" })
+                return
+            }
+
+            if (pathname.startsWith("/api/v1/analyses/")) {
+                const rest = pathname.slice("/api/v1/analyses/".length)
+                let segments
+                try {
+                    segments = rest.split("/").map(segment => decodeURIComponent(segment))
+                } catch {
+                    throw badRequest("Invalid analysis report path")
+                }
+                if (segments.length === 2 && segments[1] === "pdf") {
+                    if (req.method !== "GET") {
+                        sendJson(405, { ok: false, error: "Method not allowed", code: "method_not_allowed" }, { allow: "GET" })
+                        return
+                    }
+                    sendAsset(200, await requireAnalysis().getPdf(segments[0]))
+                    return
+                }
+                if (segments.length === 3 && segments[1] === "assets") {
+                    if (req.method !== "GET") {
+                        sendJson(405, { ok: false, error: "Method not allowed", code: "method_not_allowed" }, { allow: "GET" })
+                        return
+                    }
+                    sendAsset(200, await requireAnalysis().getAsset(segments[0], segments[2]))
+                    return
+                }
+                if (segments.length === 1) {
+                    const id = segments[0]
+                    if (req.method === "GET") {
+                        sendJson(200, await requireAnalysis().getReport(id))
+                        return
+                    }
+                    if (req.method === "DELETE") {
+                        if (!getConfig()?.allowDeletes) {
+                            throw forbidden("Allow deletes is disabled. Enable it in Settings → External AI API before deleting analysis reports through the API.")
+                        }
+                        sendJson(200, await requireAnalysis().deleteReport(id))
+                        return
+                    }
+                    sendJson(405, { ok: false, error: "Method not allowed", code: "method_not_allowed" }, { allow: "GET, DELETE" })
+                    return
+                }
+                throw new ExtApiError("Endpoint not found", { status: 404, code: "not_found" })
             }
 
             if (pathname === "/api/v1/library/stats") {
@@ -626,7 +841,7 @@ function createExtApiServer({
 
             throw new ExtApiError("Endpoint not found", { status: 404, code: "not_found" })
         } catch (error) {
-            if (error instanceof ExtApiError) {
+            if (error instanceof ExtApiError || (error && typeof error.code === "string" && Number.isInteger(error.status))) {
                 errorForLog = error.message
                 status = error.status
                 if (res.headersSent) {
@@ -638,7 +853,7 @@ function createExtApiServer({
                     error: error.message,
                     code: error.code,
                 }
-                if (error.details && typeof error.details === "object") {
+                if (error instanceof ExtApiError && error.details && typeof error.details === "object") {
                     Object.assign(payload, error.details)
                 }
                 const headers = {}

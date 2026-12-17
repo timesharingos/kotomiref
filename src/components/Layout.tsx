@@ -1,6 +1,6 @@
 import type { ReactNode } from 'react'
 import { useState, useEffect, useMemo } from 'react'
-import { Box, AppBar, Toolbar, Typography, IconButton, Container, Tabs, Tab } from '@mui/material'
+import { Box, AppBar, Toolbar, Typography, IconButton, Container, Tabs, Tab, useMediaQuery } from '@mui/material'
 import SettingsIcon from '@mui/icons-material/Settings'
 import HomeIcon from '@mui/icons-material/Home'
 import SearchIcon from '@mui/icons-material/Search'
@@ -10,6 +10,7 @@ import PeopleIcon from '@mui/icons-material/People'
 import TuneIcon from '@mui/icons-material/Tune'
 import BarChartIcon from '@mui/icons-material/BarChart'
 import ImportExportIcon from '@mui/icons-material/ImportExport'
+import InsightsIcon from '@mui/icons-material/Insights'
 import { useNavigate, useLocation } from 'react-router'
 
 interface LayoutProps {
@@ -19,6 +20,7 @@ interface LayoutProps {
 function Layout({ children }: LayoutProps) {
   const navigate = useNavigate()
   const location = useLocation()
+  const showNavIcons = useMediaQuery('(min-width:1536px)')
   const [version, setVersion] = useState('0.0.0')
   const currentYear = new Date().getFullYear()
 
@@ -30,8 +32,9 @@ function Layout({ children }: LayoutProps) {
     '/entity': 3,
     '/signature': 4,
     '/citations': 5,
-    '/import-export': 6,
-    '/settings': 7,
+    '/analysis': 6,
+    '/import-export': 7,
+    '/settings': 8,
   }), [])
 
   // Derive current tab from location instead of storing in state
@@ -53,7 +56,7 @@ function Layout({ children }: LayoutProps) {
   }, [])
 
   const handleTabChange = (_event: React.SyntheticEvent, newValue: number) => {
-    const routes = ['/index', '/search', '/article', '/entity', '/signature', '/citations', '/import-export', '/settings']
+    const routes = ['/index', '/search', '/article', '/entity', '/signature', '/citations', '/analysis', '/import-export', '/settings']
     navigate(routes[newValue])
   }
 
@@ -84,16 +87,23 @@ function Layout({ children }: LayoutProps) {
             onChange={handleTabChange}
             textColor="inherit"
             indicatorColor="secondary"
-            sx={{ flexGrow: 1 }}
+            variant="scrollable"
+            scrollButtons="auto"
+            sx={{
+              flexGrow: 1,
+              minWidth: 0,
+              '& .MuiTab-root': { minWidth: 0, px: 1.25 },
+            }}
           >
-            <Tab icon={<HomeIcon />} label="Index" iconPosition="start" />
-            <Tab icon={<SearchIcon />} label="Search" iconPosition="start" />
-            <Tab icon={<ArticleIcon />} label="Article" iconPosition="start" />
-            <Tab icon={<CategoryIcon />} label="Entity" iconPosition="start" />
-            <Tab icon={<PeopleIcon />} label="Author" iconPosition="start" />
-            <Tab icon={<BarChartIcon />} label="Citations" iconPosition="start" />
-            <Tab icon={<ImportExportIcon />} label="Import/Export" iconPosition="start" />
-            <Tab icon={<TuneIcon />} label="Settings" iconPosition="start" />
+            <Tab icon={showNavIcons ? <HomeIcon /> : undefined} label="Index" iconPosition="start" />
+            <Tab icon={showNavIcons ? <SearchIcon /> : undefined} label="Search" iconPosition="start" />
+            <Tab icon={showNavIcons ? <ArticleIcon /> : undefined} label="Article" iconPosition="start" />
+            <Tab icon={showNavIcons ? <CategoryIcon /> : undefined} label="Entity" iconPosition="start" />
+            <Tab icon={showNavIcons ? <PeopleIcon /> : undefined} label="Author" iconPosition="start" />
+            <Tab icon={showNavIcons ? <BarChartIcon /> : undefined} label="Citations" iconPosition="start" />
+            <Tab icon={showNavIcons ? <InsightsIcon /> : undefined} label="Analysis" iconPosition="start" />
+            <Tab icon={showNavIcons ? <ImportExportIcon /> : undefined} label="Import/Export" iconPosition="start" />
+            <Tab icon={showNavIcons ? <TuneIcon /> : undefined} label="Settings" iconPosition="start" />
           </Tabs>
 
           <IconButton

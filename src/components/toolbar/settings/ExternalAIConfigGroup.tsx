@@ -101,6 +101,10 @@ interface ExtApiIntegrationState {
     openapi: string
     skill: string
     health: string
+    analysisModes: string
+    analysisRun: string
+    evidence: string
+    analyses: string
   }
   clients: Record<ClientKey, ExtApiClientSnippet>
   skillInstall: Record<string, ExtApiInstallInfo>
@@ -594,8 +598,8 @@ function ExternalAIConfigGroup() {
               label="Allow deletes"
             />
             <Typography variant="caption" color="text.secondary" sx={{ mt: -1.5 }}>
-              Required in addition to Allow record CRUD for DELETE calls. Profiles/signatures still referenced by
-              other records are rejected rather than force-deleted.
+              Required in addition to Allow record CRUD for DELETE calls, and also gates deletion of analysis reports
+              through the external API. Profiles/signatures still referenced by other records are rejected rather than force-deleted.
             </Typography>
 
             <Box sx={{ display: 'flex', flexWrap: 'wrap', gap: 1.5, alignItems: 'center' }}>
@@ -722,13 +726,21 @@ function ExternalAIConfigGroup() {
                         served by the same authenticated server.
                       </Typography>
                       <Box>
-                        {(['base', 'mcp', 'openapi', 'skill', 'health'] as const).map(key => (
+                        {(['base', 'mcp', 'openapi', 'skill', 'health', 'analysisModes', 'analysisRun', 'evidence', 'analyses'] as const).map(key => (
                           <Box
                             key={key}
                             sx={{ display: 'flex', alignItems: 'center', gap: 1, flexWrap: 'wrap', py: 0.25 }}
                           >
                             <Typography variant="caption" color="text.secondary" sx={{ minWidth: 74 }}>
-                              {key === 'base' ? 'Base URL' : key === 'mcp' ? 'MCP' : key === 'openapi' ? 'OpenAPI' : key === 'skill' ? 'Skill' : 'Health'}
+                              {key === 'base' ? 'Base URL'
+                                : key === 'mcp' ? 'MCP'
+                                : key === 'openapi' ? 'OpenAPI'
+                                : key === 'skill' ? 'Skill'
+                                : key === 'health' ? 'Health'
+                                : key === 'analysisModes' ? 'Modes'
+                                : key === 'analysisRun' ? 'Analysis'
+                                : key === 'evidence' ? 'Evidence'
+                                : 'Reports'}
                             </Typography>
                             <Typography variant="body2" sx={{ fontFamily: 'monospace', wordBreak: 'break-all', flex: 1 }}>
                               {integration.endpoints[key]}

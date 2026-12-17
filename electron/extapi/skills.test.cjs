@@ -13,6 +13,7 @@ describe("Kotomiref Agent Skill bundle", () => {
         expect(paths).toEqual(expect.arrayContaining([
             "SKILL.md",
             "references/rest-api.md",
+            "references/analysis.md",
             "references/dataset-format.md",
             "references/examples.md",
         ]))
