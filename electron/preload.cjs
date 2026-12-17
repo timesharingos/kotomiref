@@ -189,3 +189,18 @@ contextBridge.exposeInMainWorld(
         }
     }
 )
+
+contextBridge.exposeInMainWorld(
+    'extapi',
+    {
+        getConfig: () => ipcRenderer.invoke("extapi:getConfig"),
+        saveConfig: (config) => ipcRenderer.invoke("extapi:saveConfig", config),
+        regenerateToken: () => ipcRenderer.invoke("extapi:regenerateToken"),
+        getStatus: () => ipcRenderer.invoke("extapi:getStatus"),
+        testConnection: () => ipcRenderer.invoke("extapi:testConnection"),
+        getIntegration: () => ipcRenderer.invoke("extapi:getIntegration"),
+        getLogs: (limit) => ipcRenderer.invoke("extapi:getLogs", limit),
+        openLogFile: () => ipcRenderer.invoke("extapi:openLogFile"),
+        downloadSkill: () => ipcRenderer.invoke("extapi:downloadSkill"),
+    }
+)

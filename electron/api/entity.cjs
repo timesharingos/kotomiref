@@ -1,7 +1,8 @@
-﻿const { ipcMain } = require("electron")
+const { ipcMain } = require("electron")
 const { invokeDb } = require("../config/default.cjs")
 const kg_interface = require("../kg/interface.cjs")
 const evolutionType = require("../kg/reftype/evolution.cjs")
+const { registerIpcHandler } = require("./handlerRegistry.cjs")
 
 /**
  * ============================================================================
@@ -735,7 +736,7 @@ function registerEntityHandlers() {
     /**
      * Delete Entity node
      */
-    ipcMain.handle("entity:deleteEntity", async (_ev, entityId) => {
+    registerIpcHandler("entity:deleteEntity", async (_ev, entityId) => {
         try {
             return invokeDb((db) => {
                 db.nodeops.deleteNode(entityId)
@@ -1630,7 +1631,7 @@ function registerEntityHandlers() {
      * Delete node (real entity)
      * This will NOT delete the corresponding Entity node (Entity nodes are shared)
      */
-    ipcMain.handle("entity:deleteNode", async (_ev, nodeId) => {
+    registerIpcHandler("entity:deleteNode", async (_ev, nodeId) => {
         try {
             return invokeDb((db) => {
                 db.nodeops.deleteNode(nodeId)
@@ -1647,4 +1648,3 @@ function registerEntityHandlers() {
 module.exports = {
     registerEntityHandlers
 }
-

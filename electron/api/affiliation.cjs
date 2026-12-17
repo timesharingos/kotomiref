@@ -2,6 +2,7 @@ const { ipcMain } = require("electron")
 const { invokeDb } = require("../config/default.cjs")
 const kg_interface = require("../kg/interface.cjs")
 const signatureType = require("../kg/reftype/signature.cjs")
+const { registerIpcHandler } = require("./handlerRegistry.cjs")
 
 /**
  * Register affiliation management IPC handlers
@@ -175,7 +176,7 @@ function registerAffiliationHandlers() {
     })
 
     // Delete affiliation (cascade delete children and author relations)
-    ipcMain.handle("affiliation:delete", async (_ev, id) => {
+    registerIpcHandler("affiliation:delete", async (_ev, id) => {
         try {
             return invokeDb((db) => {
                 db.dbops.begin()
@@ -237,4 +238,3 @@ function registerAffiliationHandlers() {
 module.exports = {
     registerAffiliationHandlers
 }
-

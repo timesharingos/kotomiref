@@ -9,6 +9,10 @@ const {
     extractTextFromFile,
 } = require("./sources.cjs")
 
+// PDF.js is imported dynamically and cold-start can exceed the default 5 s
+// timeout on slower CI machines.
+jest.setTimeout(20000)
+
 function makeMinimalPdf(text) {
     const objects = [
         "<< /Type /Catalog /Pages 2 0 R >>",

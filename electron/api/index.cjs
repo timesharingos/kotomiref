@@ -11,6 +11,7 @@ const { registerSearchHandlers } = require("./search.cjs")
 const { registerCitationHandlers } = require("./citation.cjs")
 const { registerDatasetHandlers } = require("./dataset.cjs")
 const { registerLlmHandlers } = require("./llm.cjs")
+const { registerExtApiHandlers } = require("./extapi.cjs")
 
 /**
  * Register all IPC handlers
@@ -30,6 +31,7 @@ function registerAllHandlers(createWindow) {
     registerCitationHandlers()
     registerDatasetHandlers()
     registerLlmHandlers()
+    registerExtApiHandlers()
 }
 
 module.exports = {

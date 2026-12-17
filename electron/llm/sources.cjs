@@ -355,31 +355,32 @@ function extractTextFromHtmlBuffer(buffer, maxChars) {
     }
 }
 
-async function extractTextFromFile(filePath, {
+async function extractTextFromBuffer(buffer, fileName, {
     maxChars = DEFAULT_MAX_CHARS,
     maxPages = DEFAULT_MAX_PAGES,
 } = {}) {
-    const extension = path.extname(filePath).toLowerCase()
-    const buffer = await fsp.readFile(filePath)
+    if (!Buffer.isBuffer(buffer)) throw new Error("File content must be a Buffer")
+    const safeName = String(fileName || "upload").trim() || "upload"
+    const extension = path.extname(safeName).toLowerCase()
     if (extension === ".pdf" || buffer.subarray(0, 5).toString("latin1") === "%PDF-") {
         const result = await extractPdfText(buffer, { maxChars, maxPages })
-        return { ...result, fileName: path.basename(filePath) }
+        return { ...result, fileName: safeName }
     }
     if (extension === ".docx") {
         const mammoth = require("mammoth")
-        const extracted = await mammoth.extractRawText({ path: filePath })
+        const extracted = await mammoth.extractRawText({ buffer })
         const result = truncateText(extracted.value || "", maxChars)
         return {
             text: result.text,
             format: "docx",
             truncated: result.truncated,
             characters: result.characters,
-            fileName: path.basename(filePath),
+            fileName: safeName,
         }
     }
     if (HTML_EXTENSIONS.has(extension)) {
         const result = extractTextFromHtmlBuffer(buffer, maxChars)
-        return { ...result, fileName: path.basename(filePath) }
+        return { ...result, fileName: safeName }
     }
     if (TEXT_EXTENSIONS.has(extension) || extension === "") {
         const result = truncateText(buffer.toString("utf-8"), maxChars)
@@ -388,13 +389,21 @@ async function extractTextFromFile(filePath, {
             format: "text",
             truncated: result.truncated,
             characters: result.characters,
-            fileName: path.basename(filePath),
+            fileName: safeName,
         }
     }
     if (extension === ".doc") {
         throw new Error("Legacy .doc files are not supported; convert to .docx or .pdf first")
     }
     throw new Error(`Unsupported local file type "${extension || "unknown"}"`)
+}
+
+async function extractTextFromFile(filePath, {
+    maxChars = DEFAULT_MAX_CHARS,
+    maxPages = DEFAULT_MAX_PAGES,
+} = {}) {
+    const buffer = await fsp.readFile(filePath)
+    return extractTextFromBuffer(buffer, path.basename(filePath), { maxChars, maxPages })
 }
 
 function stripJats(value) {
@@ -645,6 +654,7 @@ module.exports = {
     fetchDoiMetadata,
     fetchReadableUrl,
     extractPdfText,
+    extractTextFromBuffer,
     extractTextFromFile,
     DEFAULT_MAX_CHARS,
     DEFAULT_MAX_PAGES,

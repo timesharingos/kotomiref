@@ -5,7 +5,7 @@ const os = require("node:os")
 const path = require("node:path")
 const { _electron: electron } = require("playwright-core")
 const { createTables } = require("../electron/db/sqlite/init.cjs")
-const { INITIAL_STATE_VERSION } = require("../electron/db/sqlite/stateversion.cjs")
+const { INITIAL_STATE_VERSION, CURRENT_STATE_VERSION } = require("../electron/db/sqlite/stateversion.cjs")
 
 const APP_ROOT = path.resolve(__dirname, "..")
 const DIST_INDEX = path.join(APP_ROOT, "dist", "index.html")
@@ -324,13 +324,43 @@ async function startMockProvider() {
     }
 }
 
+async function findFreePort() {
+    return new Promise((resolve, reject) => {
+        const server = http.createServer()
+        server.once("error", reject)
+        server.listen(0, "127.0.0.1", () => {
+            const address = server.address()
+            const port = typeof address === "object" && address ? address.port : 0
+            server.close(() => resolve(port))
+        })
+    })
+}
+
+function parseMcpMessages(text) {
+    const messages = []
+    for (const line of String(text).split(/\r?\n/)) {
+        if (!line.startsWith("data:")) continue
+        try {
+            messages.push(JSON.parse(line.slice(5).trim()))
+        } catch {
+            // Ignore keep-alive comments/non-JSON lines.
+        }
+    }
+    if (messages.length > 0) return messages
+    try {
+        return [JSON.parse(text)]
+    } catch {
+        return []
+    }
+}
+
 // The electron app is launched per scenario through withTempWorkspace. Keeping
 // the assertions in one main function makes failures explicit when run as a
 // standalone script.
 async function main() {
     assert.ok(fs.existsSync(DIST_INDEX), "dist/index.html is missing; run npm run build before the E2E test")
 
-    console.log("E2E 1/7: add stateversion to a legacy database and display it in the renderer")
+    console.log("E2E 1/8: add stateversion to a legacy database and display it in the renderer")
     await withTempWorkspace(async ({ userDataDir, dbPath, launch, close }) => {
         seedConfig(userDataDir)
         seedLegacyDatabase(dbPath)
@@ -375,7 +405,7 @@ async function main() {
         await close()
     })
 
-    console.log("E2E 2/7: rerun a migration when the target stateversion has no ledger entry")
+    console.log("E2E 2/8: rerun a migration when the target stateversion has no ledger entry")
     await withTempWorkspace(async ({ userDataDir, dbPath, launch, close }) => {
         seedConfig(userDataDir)
         seedExistingStateVersion(dbPath, INITIAL_STATE_VERSION)
@@ -402,7 +432,7 @@ async function main() {
         await close()
     })
 
-    console.log("E2E 3/7: initialize a fresh database from the configuration page")
+    console.log("E2E 3/8: initialize a fresh database from the configuration page")
     await withTempWorkspace(async ({ userDataDir, dbPath, launch, close }) => {
         // No config.json and no database: the app must show initial setup.
         const app = await launch()
@@ -432,7 +462,7 @@ async function main() {
         await close()
     })
 
-    console.log("E2E 4/7: record per-profile citations, reuse profiles and aggregate citation stats")
+    console.log("E2E 4/8: record per-profile citations, reuse profiles and aggregate citation stats")
     await withTempWorkspace(async ({ dbPath, launch, close }) => {
         const app = await launch()
         const mainPage = await initializeFreshApp(app)
@@ -620,7 +650,7 @@ async function main() {
         )
     })
 
-    console.log("E2E 5/7: edit per-profile citations in the article dialog and reuse an existing profile")
+    console.log("E2E 5/8: edit per-profile citations in the article dialog and reuse an existing profile")
     await withTempWorkspace(async ({ dbPath, launch, close }) => {
         const app = await launch()
         const mainPage = await initializeFreshApp(app)
@@ -760,7 +790,7 @@ async function main() {
         )
     })
 
-    console.log("E2E 6/7: export and import datasets through the Import/Export tab")
+    console.log("E2E 6/8: export and import datasets through the Import/Export tab")
     await withTempWorkspace(async ({ dbPath, launch, close }) => {
         const app = await launch()
         const mainPage = await initializeFreshApp(app)
@@ -960,7 +990,7 @@ async function main() {
         )
     })
 
-    console.log("E2E 7/7: let the AI Ingest agent read the library and draft a human-reviewed import")
+    console.log("E2E 7/8: let the AI Ingest agent read the library and draft a human-reviewed import")
     const provider = await startMockProvider()
     try {
         await withTempWorkspace(async ({ userDataDir, dbPath, launch, close }) => {
@@ -1115,6 +1145,355 @@ async function main() {
     } finally {
         await provider.close()
     }
+
+    console.log("E2E 8/8: configure the external AI API and interact through REST, MCP and the Agent Skill")
+    await withTempWorkspace(async ({ launch, close }) => {
+        const app = await launch()
+        const mainPage = await initializeFreshApp(app)
+
+        const seed = await mainPage.evaluate(async () => {
+            const sample = await window.dataset.getSample()
+            if (!sample.success) return { ok: false, error: sample.error }
+            const imported = await window.dataset.importData({
+                content: sample.json,
+                mode: "merge",
+            })
+            return { ok: imported.ok }
+        })
+        assert.equal(seed.ok, true, "the sample dataset should seed the library")
+
+        const port = await findFreePort()
+        await mainPage.getByRole("tab", { name: "Settings", exact: true }).click()
+        await mainPage.getByRole("heading", { name: "Settings" }).waitFor()
+        await mainPage.getByText("External AI API (REST · MCP · Skills)", { exact: true }).waitFor()
+
+        const hostInput = mainPage.getByLabel("Bind host")
+        const portInput = mainPage.getByLabel("Port", { exact: true })
+        const initialExtApi = await mainPage.evaluate(async () => (await window.extapi.getConfig()).config)
+        assert.equal(initialExtApi.enabled, false, "external API should default to off")
+        assert.equal(await hostInput.inputValue(), "127.0.0.1")
+        assert.equal(await portInput.inputValue(), "38471")
+
+        await hostInput.fill("0.0.0.0")
+        await mainPage.getByText(/exposes the API beyond localhost/).waitFor()
+        await hostInput.fill("127.0.0.1")
+        await portInput.fill(String(port))
+        await mainPage.getByText("Enable external API", { exact: true }).click()
+        await mainPage.getByRole("button", { name: "Save & Apply", exact: true }).click()
+        await mainPage.waitForFunction(async () => {
+            const result = await window.extapi.getConfig()
+            return !!(result?.success && result.config?.enabled && result.status?.running)
+        }, null, { timeout: 20000 })
+        await mainPage.getByTestId("extapi-status").filter({ hasText: "Running" }).waitFor()
+
+        const initialConfig = await mainPage.evaluate(async () => (await window.extapi.getConfig()).config)
+        const token = initialConfig.token
+        assert.ok(token && token.length > 20, "the API token should be generated")
+        await mainPage.getByRole("button", { name: "Test connection", exact: true }).click()
+        await mainPage.getByText("Server responded and accepted the API token.").waitFor()
+
+        const restBase = `http://127.0.0.1:${port}`
+        let currentToken = token
+        async function api(pathname, options = {}) {
+            const { body, headers = {}, auth, ...rest } = options
+            const isRaw = typeof body === "string" || body instanceof Uint8Array
+            const response = await fetch(`${restBase}${pathname}`, {
+                ...rest,
+                ...(body !== undefined ? { body: isRaw ? body : JSON.stringify(body) } : {}),
+                headers: {
+                    ...(auth === false ? {} : { Authorization: `Bearer ${currentToken}` }),
+                    ...(body !== undefined && !isRaw ? { "content-type": "application/json" } : {}),
+                    ...headers,
+                },
+            })
+            const text = await response.text()
+            let parsed = null
+            try {
+                parsed = JSON.parse(text)
+            } catch {
+                parsed = null
+            }
+            return { status: response.status, body: parsed, text, headers: response.headers }
+        }
+        async function mcp(message) {
+            const response = await fetch(`${restBase}/mcp`, {
+                method: "POST",
+                headers: {
+                    Authorization: `Bearer ${currentToken}`,
+                    "content-type": "application/json",
+                    Accept: "application/json, text/event-stream",
+                },
+                body: JSON.stringify(message),
+            })
+            const text = await response.text()
+            return { status: response.status, messages: parseMcpMessages(text), text }
+        }
+        async function saveAndWait(flag) {
+            await mainPage.getByRole("button", { name: "Save & Apply", exact: true }).click()
+            await mainPage.waitForFunction(async (expectedFlag) => {
+                const result = await window.extapi.getConfig()
+                return !!(result?.success && result.config?.[expectedFlag] && result.status?.running)
+            }, flag, { timeout: 20000 })
+        }
+
+        const unauthenticated = await fetch(`${restBase}/api/v1/health`)
+        assert.equal(unauthenticated.status, 401, "requests without a token must be rejected")
+        const health = await api("/api/v1/health")
+        assert.equal(health.status, 200)
+        assert.equal(health.body.ok, true)
+        assert.equal(health.body.stateVersion, CURRENT_STATE_VERSION)
+
+        const skill = await api("/api/v1/skill")
+        assert.equal(skill.status, 200)
+        const skillPaths = skill.body.files.map(file => file.path)
+        assert.ok(skillPaths.includes("SKILL.md"), "the skill endpoint should serve SKILL.md")
+        assert.ok(skillPaths.includes("references/dataset-format.md"))
+        assert.match(skill.body.files.find(file => file.path === "SKILL.md").content, /name: kotomiref/)
+        const openapi = await api("/api/v1/openapi.json")
+        assert.equal(openapi.body.openapi, "3.1.0")
+
+        const integration = await mainPage.evaluate(async () => window.extapi.getIntegration())
+        assert.equal(integration.success, true)
+        assert.equal(integration.baseUrl, restBase)
+        assert.match(integration.clients.claudeCode.mcpConfigWithToken, new RegExp(`Bearer ${token.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}`))
+        assert.match(integration.clients.claudeCode.mcpConfig, /<KOTOMIREF_API_TOKEN>/)
+        assert.match(integration.clients.codex.mcpConfigWithToken, /http_headers/)
+        assert.match(integration.clients.geminiCli.mcpConfigWithToken, /httpUrl/)
+        assert.ok(integration.skill.files.some(file => file.path === "SKILL.md"))
+        assert.ok(integration.skillInstall.claudeCode.targetDir.includes(".claude/skills/kotomiref"))
+        await mainPage.getByRole("tab", { name: "Claude Code", exact: true }).click()
+        await mainPage.getByText(".mcp.json").first().waitFor()
+        await mainPage.getByRole("button", { name: "Copy config with token", exact: true }).click()
+        await mainPage.getByText(/Copied Claude Code MCP config/).waitFor()
+        await mainPage.getByRole("tab", { name: "Codex CLI", exact: true }).click()
+        await mainPage.getByText("~/.codex/config.toml").first().waitFor()
+
+        const catalog = await api("/api/v1/library/catalog?limit=10")
+        assert.equal(catalog.body.counts.articles, 2)
+        const search = await api("/api/v1/library/search?q=Sparse%20Attention&limit=5")
+        assert.ok(search.body.results.some(item => item.id === "article:sparse-attention"))
+        const exportBefore = await api("/api/v1/library/export?format=json")
+        assert.equal(JSON.parse(exportBefore.body.text).format, "kotomiref.dataset")
+        const upload = await api("/api/v1/sources/extract", {
+            method: "POST",
+            body: "# External upload\n\nE2E text body",
+            headers: { "content-type": "text/plain", "x-filename": "e2e-notes.md" },
+        })
+        assert.equal(upload.status, 200)
+        assert.match(upload.body.text, /E2E text body/)
+
+        const candidate = {
+            format: "kotomiref.dataset",
+            formatVersion: "2.0",
+            stateVersion: health.body.stateVersion,
+            id: "e2e-external-api",
+            createdAt: new Date().toISOString(),
+            producer: { name: "e2e-external-api", version: "1.0.0" },
+            profiles: [
+                {
+                    id: "profile:external-e2e",
+                    kind: "profile",
+                    title: "External E2E Paper",
+                    publication: "E2E Venue",
+                    year: 2026,
+                    signatures: ["signature:alice@lab"],
+                    citations: [
+                        { ref: "profile:p3", provenance: { locator: "Section 2", review: "draft" } },
+                    ],
+                },
+            ],
+            articles: [
+                {
+                    id: "article:external-e2e",
+                    kind: "article",
+                    title: "External E2E Paper",
+                    primaryProfile: "profile:external-e2e",
+                    profiles: ["profile:external-e2e"],
+                    entityTags: ["object:transformer"],
+                    contributions: [],
+                },
+            ],
+        }
+        const validation = await api("/api/v1/datasets/validate", { method: "POST", body: candidate })
+        assert.equal(validation.status, 200)
+        assert.equal(validation.body.ok, true)
+        const blockedImport = await api("/api/v1/datasets/import", { method: "POST", body: candidate })
+        assert.equal(blockedImport.status, 403, "merge import should require its own switch")
+
+        await mainPage.getByText("Allow merge import", { exact: true }).click()
+        await saveAndWait("allowMergeImport")
+        const imported = await api("/api/v1/datasets/import", { method: "POST", body: candidate })
+        assert.equal(imported.status, 200)
+        assert.equal(imported.body.ok, true)
+        const afterImport = JSON.parse((await api("/api/v1/library/export?format=json")).body.text)
+        assert.equal(afterImport.articles.find(article => article.id === "article:external-e2e")?.title, "External E2E Paper")
+        const importedProfile = afterImport.profiles.find(profile => profile.id === "profile:external-e2e")
+        assert.equal(importedProfile.citations.length, 1)
+        assert.equal(importedProfile.citations[0].ref || importedProfile.citations[0], "profile:p3")
+
+        const initializedMcp = await mcp({
+            jsonrpc: "2.0",
+            id: 1,
+            method: "initialize",
+            params: {
+                protocolVersion: "2025-06-18",
+                capabilities: {},
+                clientInfo: { name: "e2e", version: "1.0.0" },
+            },
+        })
+        assert.equal(initializedMcp.status, 200)
+        assert.equal(initializedMcp.messages[0].result.serverInfo.name, "kotomiref")
+        await mcp({ jsonrpc: "2.0", method: "notifications/initialized" })
+        const tools = await mcp({ jsonrpc: "2.0", id: 2, method: "tools/list" })
+        const toolNames = tools.messages[0].result.tools.map(tool => tool.name)
+        assert.equal(toolNames.length, 14)
+        assert.ok(toolNames.includes("import_dataset"))
+        assert.ok(toolNames.includes("create_record"))
+        const stats = await mcp({
+            jsonrpc: "2.0",
+            id: 3,
+            method: "tools/call",
+            params: { name: "get_library_stats", arguments: {} },
+        })
+        assert.equal(stats.messages[0].result.isError, undefined)
+        assert.equal(JSON.parse(stats.messages[0].result.content[0].text).summary.articles, 3)
+        const blockedCreate = await mcp({
+            jsonrpc: "2.0",
+            id: 4,
+            method: "tools/call",
+            params: {
+                name: "create_record",
+                arguments: {
+                    section: "domains",
+                    record: { id: "domain:mcp-blocked", kind: "domain", level: "main", name: "Blocked" },
+                },
+            },
+        })
+        assert.equal(blockedCreate.messages[0].result.isError, true)
+        assert.match(blockedCreate.messages[0].result.content[0].text, /forbidden/)
+
+        await mainPage.getByText("Allow record CRUD", { exact: true }).click()
+        await saveAndWait("allowRecordCrud")
+        const mcpCreated = await mcp({
+            jsonrpc: "2.0",
+            id: 5,
+            method: "tools/call",
+            params: {
+                name: "create_record",
+                arguments: {
+                    section: "domains",
+                    record: { id: "domain:mcp-e2e", kind: "domain", level: "main", name: "MCP Domain" },
+                },
+            },
+        })
+        assert.equal(mcpCreated.messages[0].result.isError, undefined)
+        assert.equal(
+            JSON.parse(mcpCreated.messages[0].result.content[0].text).record.id,
+            "domain:mcp-e2e",
+        )
+
+        const restCreated = await api("/api/v1/records/domains", {
+            method: "POST",
+            body: { id: "domain:rest-e2e", kind: "domain", level: "main", name: "REST Domain" },
+        })
+        assert.equal(restCreated.status, 201)
+        const restUpdated = await api("/api/v1/records/domains/domain:rest-e2e", {
+            method: "PATCH",
+            body: { name: "REST Domain Updated" },
+        })
+        assert.equal(restUpdated.status, 200)
+        assert.equal(restUpdated.body.record.name, "REST Domain Updated")
+        const blockedDelete = await api("/api/v1/records/domains/domain:rest-e2e", { method: "DELETE" })
+        assert.equal(blockedDelete.status, 403, "DELETE should require the allow-deletes switch")
+        const localPathArticle = await api("/api/v1/records/articles", {
+            method: "POST",
+            body: {
+                id: "article:external-local",
+                kind: "article",
+                title: "Local path",
+                path: "C:/secret/paper.pdf",
+                profiles: ["profile:p1"],
+            },
+        })
+        assert.equal(localPathArticle.status, 400)
+        assert.match(localPathArticle.body.error, /Local article paths/)
+
+        await mainPage.getByText("Allow deletes", { exact: true }).click()
+        await saveAndWait("allowDeletes")
+        const deleted = await api("/api/v1/records/domains/domain:rest-e2e", { method: "DELETE" })
+        assert.equal(deleted.status, 200)
+        assert.equal((await api("/api/v1/records/domains/domain:rest-e2e")).status, 404)
+        const mcpDeleted = await mcp({
+            jsonrpc: "2.0",
+            id: 6,
+            method: "tools/call",
+            params: {
+                name: "delete_record",
+                arguments: { section: "domains", id: "domain:mcp-e2e" },
+            },
+        })
+        assert.equal(mcpDeleted.messages[0].result.isError, undefined)
+
+        await mainPage.getByText("Recent API activity", { exact: true }).click()
+        await mainPage.getByTestId("extapi-logs").waitFor({ timeout: 10000 })
+        await mainPage.getByText(/\/api\/v1\/health/).first().waitFor()
+        const logText = await mainPage.getByTestId("extapi-logs").innerText()
+        assert.match(logText, /MCP/)
+
+        const oldToken = currentToken
+        mainPage.once("dialog", dialog => dialog.accept())
+        await mainPage.getByRole("button", { name: "Regenerate token", exact: true }).click()
+        await mainPage.waitForFunction(async (previous) => {
+            const result = await window.extapi.getConfig()
+            return !!(result?.success && result.config?.token && result.config.token !== previous)
+        }, oldToken, { timeout: 15000 })
+        const regenerated = await mainPage.evaluate(async () => (await window.extapi.getConfig()).config)
+        currentToken = regenerated.token
+        assert.notEqual(currentToken, oldToken)
+        const oldHealth = await fetch(`${restBase}/api/v1/health`, {
+            headers: { Authorization: `Bearer ${oldToken}` },
+        })
+        assert.equal(oldHealth.status, 401, "the old token should be invalid after regeneration")
+        assert.equal((await api("/api/v1/health")).status, 200)
+
+        await close()
+        const relaunched = await launch()
+        const relaunchedPage = await relaunched.firstWindow({ timeout: 30000 })
+        await waitForStateVersionOnPage(relaunchedPage, CURRENT_STATE_VERSION)
+        let healthy = false
+        for (let attempt = 0; attempt < 60; attempt += 1) {
+            try {
+                const response = await fetch(`${restBase}/api/v1/health`, {
+                    headers: { Authorization: `Bearer ${currentToken}` },
+                })
+                if (response.status === 200) {
+                    healthy = true
+                    break
+                }
+            } catch {
+                // Server may still be starting after the renderer initializes the database.
+            }
+            await new Promise(resolve => setTimeout(resolve, 250))
+        }
+        assert.equal(healthy, true, "the external API should auto-start when the app launches with it enabled")
+        await relaunchedPage.getByTestId("extapi-status").filter({ hasText: "Running" }).waitFor({ timeout: 15000 })
+        await relaunchedPage.getByText("Enable external API", { exact: true }).click()
+        await relaunchedPage.getByRole("button", { name: "Save & Apply", exact: true }).click()
+        await relaunchedPage.waitForFunction(async () => {
+            const result = await window.extapi.getConfig()
+            return !!(result?.success && !result.config?.enabled && !result.status?.running)
+        }, null, { timeout: 15000 })
+        let stopped = false
+        try {
+            await fetch(`${restBase}/api/v1/health`, {
+                headers: { Authorization: `Bearer ${currentToken}` },
+            })
+        } catch {
+            stopped = true
+        }
+        assert.equal(stopped, true, "disabling the external API should stop the server")
+        await close()
+    })
 
     console.log("Electron E2E passed")
 }
